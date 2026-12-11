@@ -1,0 +1,125 @@
+{
+    "test_groups": [
+        {
+            "tg_id": "wots_tw_message_to_indexes",
+            "valid_tests": [
+                {
+                    "tc_id": 1,
+                    "comment": "spec worked example (checksum 260)",
+                    "message": "AB223CF812822A9DAB223CF812822A9D",
+                    "expected": [10, 11, 2, 2, 3, 12, 15, 8, 1, 2, 8, 2, 2, 10, 9, 13, 10, 11, 2, 2, 3, 12, 15, 8, 1, 2, 8, 2, 2, 10, 9, 13, 1, 0, 4]
+                },
+                {
+                    "tc_id": 2,
+                    "comment": "Message bytes_n('tw/0', 16)",
+                    "message": "D1E5FC3608178D1E7BC6DECFFD97BDC4",
+                    "expected": [13, 1, 14, 5, 15, 12, 3, 6, 0, 8, 1, 7, 8, 13, 1, 14, 7, 11, 12, 6, 13, 14, 12, 15, 15, 13, 9, 7, 11, 13, 12, 4, 0, 11, 9]
+                },
+                {
+                    "tc_id": 3,
+                    "comment": "Message bytes_n('tw/1', 16)",
+                    "message": "9D4C64F721BDBB10C384F7F653466463",
+                    "expected": [9, 13, 4, 12, 6, 4, 15, 7, 2, 1, 11, 13, 11, 11, 1, 0, 12, 3, 8, 4, 15, 7, 15, 6, 5, 3, 4, 6, 6, 4, 6, 3, 0, 15, 13]
+                }
+            ]
+        },
+        {
+            "tg_id": "F",
+            "valid_tests": [
+                {
+                    "tc_id": 4,
+                    "comment": "F with pk_seed = bytes_n('prim/pk_seed', 16); ADRS height 250, index 1, type 16; input = bytes_n('prim/sk_seed', 16)",
+                    "pk_seed": "42DC84AAD377A72D8AF779B86DC8DED7",
+                    "adrs": "FA000000000000000110000000000000000300000007",
+                    "input": "08ACA0899F031507C5C76633EB265A2D",
+                    "expected": "BFA92AA6926DFB2DA04F103026AD3E3B"
+                }
+            ]
+        },
+        {
+            "tg_id": "PRF",
+            "valid_tests": [
+                {
+                    "tc_id": 5,
+                    "comment": "PRF with pk_seed = bytes_n('prim/pk_seed', 16); sk_seed = bytes_n('prim/sk_seed', 16); ADRS height 250, index 1, type 21",
+                    "pk_seed": "42DC84AAD377A72D8AF779B86DC8DED7",
+                    "sk_seed": "08ACA0899F031507C5C76633EB265A2D",
+                    "adrs": "FA000000000000000115010500000000000300000000",
+                    "expected": "199564582273A3CDC7E0805A70EC043A"
+                }
+            ]
+        },
+        {
+            "tg_id": "H_grind",
+            "valid_tests": [
+                {
+                    "tc_id": 6,
+                    "comment": "H_grind with pk_seed = bytes_n('prim/pk_seed', 16); ADRS height 250, index 1, type 22; digest = bytes_n('prim/digest', 32); counter = 513",
+                    "pk_seed": "42DC84AAD377A72D8AF779B86DC8DED7",
+                    "adrs": "FA000000000000000116000000000000000000000000",
+                    "digest": "792F39AED0E14FD2AFDAC98138D922AECFAF270BD003929281C49FCC8E3028D2",
+                    "counter": 513,
+                    "expected": "181B987648EC41B5C72B3238E0F94761"
+                }
+            ]
+        },
+        {
+            "tg_id": "PRF_msg_sf",
+            "valid_tests": [
+                {
+                    "tc_id": 7,
+                    "comment": "PRF_msg_sf with sk_prf = bytes_n('prim/sk_seed', 16); pk_seed = bytes_n('prim/pk_seed', 16); leaf_height = 250; leaf_index = 1; M = ASCII 'abc'",
+                    "sk_prf": "08ACA0899F031507C5C76633EB265A2D",
+                    "pk_seed": "42DC84AAD377A72D8AF779B86DC8DED7",
+                    "leaf_height": 250,
+                    "leaf_index": 1,
+                    "M": "616263",
+                    "expected": "B75BD65AEDC0ED28FF6F4C3782E1D73A"
+                }
+            ]
+        },
+        {
+            "tg_id": "PRF_msg_sl",
+            "valid_tests": [
+                {
+                    "tc_id": 8,
+                    "comment": "PRF_msg_sl with sk_prf = bytes_n('prim/sk_seed', 16); opt_rand = bytes_n('prim/pk_seed', 16); M = ASCII 'abc'",
+                    "sk_prf": "08ACA0899F031507C5C76633EB265A2D",
+                    "opt_rand": "42DC84AAD377A72D8AF779B86DC8DED7",
+                    "M": "616263",
+                    "expected": "ADD661E8EE5452A674855AA73BC0EC0E"
+                }
+            ]
+        },
+        {
+            "tg_id": "H_msg_sf",
+            "valid_tests": [
+                {
+                    "tc_id": 9,
+                    "comment": "H_msg_sf with R = bytes_n('prim/sk_seed', 16); pk_seed = bytes_n('prim/pk_seed', 16); sf_root = the first 16 bytes of bytes_n('prim/digest', 32); leaf_height = 250; leaf_index = 1; M = ASCII 'abc'",
+                    "R": "08ACA0899F031507C5C76633EB265A2D",
+                    "pk_seed": "42DC84AAD377A72D8AF779B86DC8DED7",
+                    "sf_root": "792F39AED0E14FD2AFDAC98138D922AE",
+                    "leaf_height": 250,
+                    "leaf_index": 1,
+                    "M": "616263",
+                    "expected": "CA767328438DE363BC363924EC6017CEA1F76A644EE1487CF83EA62A52F03326"
+                }
+            ]
+        },
+        {
+            "tg_id": "H_msg_sl",
+            "valid_tests": [
+                {
+                    "tc_id": 10,
+                    "comment": "H_msg_sl with R = bytes_n('prim/sk_seed', 16); pk_seed = bytes_n('prim/pk_seed', 16); sl_root = the first 16 bytes of bytes_n('prim/digest', 32); M = ASCII 'abc'",
+                    "R": "08ACA0899F031507C5C76633EB265A2D",
+                    "pk_seed": "42DC84AAD377A72D8AF779B86DC8DED7",
+                    "sl_root": "792F39AED0E14FD2AFDAC98138D922AE",
+                    "M": "616263",
+                    "expected": "F792BFADF380D3960BAE03F26E2D57FCAD3636A948FE328BA3CF5FF5ABC5BF6B"
+                }
+            ]
+        }
+    ]
+}
