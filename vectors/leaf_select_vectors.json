@@ -57,6 +57,18 @@
                     "comment": "state_ctr 256 with 256 leaves in UXMSS depth 255: counter past the last leaf, no leaf",
                     "state_ctr": 256,
                     "expected": null
+                },
+                {
+                    "tc_id": 9,
+                    "comment": "UXMSS depth 255, state_ctr 63: right-hand leaf at depth 64",
+                    "state_ctr": 63,
+                    "expected": [1, 191]
+                },
+                {
+                    "tc_id": 10,
+                    "comment": "UXMSS depth 255, state_ctr 64: right-hand leaf at depth 65",
+                    "state_ctr": 64,
+                    "expected": [1, 190]
                 }
             ]
         },
@@ -65,13 +77,13 @@
             "sf_structure": "0008",
             "valid_tests": [
                 {
-                    "tc_id": 9,
+                    "tc_id": 11,
                     "comment": "UXMSS depth 8, state_ctr 8: last leaf, the left-most leaf at depth 8",
                     "state_ctr": 8,
                     "expected": [0, 247]
                 },
                 {
-                    "tc_id": 10,
+                    "tc_id": 12,
                     "comment": "state_ctr 9 with 9 leaves in UXMSS depth 8: counter past the last leaf, no leaf",
                     "state_ctr": 9,
                     "expected": null
@@ -83,13 +95,13 @@
             "sf_structure": "0101",
             "valid_tests": [
                 {
-                    "tc_id": 11,
+                    "tc_id": 13,
                     "comment": "BXMSS depth 1, state_ctr 1: leaf index equals state_ctr",
                     "state_ctr": 1,
                     "expected": [1, 254]
                 },
                 {
-                    "tc_id": 12,
+                    "tc_id": 14,
                     "comment": "state_ctr 2 with 2 leaves in BXMSS depth 1: counter past the last leaf, no leaf",
                     "state_ctr": 2,
                     "expected": null
@@ -101,13 +113,13 @@
             "sf_structure": "010A",
             "valid_tests": [
                 {
-                    "tc_id": 13,
+                    "tc_id": 15,
                     "comment": "BXMSS depth 10, state_ctr 1023: leaf index equals state_ctr",
                     "state_ctr": 1023,
                     "expected": [1023, 245]
                 },
                 {
-                    "tc_id": 14,
+                    "tc_id": 16,
                     "comment": "state_ctr 1024 with 1024 leaves in BXMSS depth 10: counter past the last leaf, no leaf",
                     "state_ctr": 1024,
                     "expected": null
@@ -119,16 +131,28 @@
             "sf_structure": "0114",
             "valid_tests": [
                 {
-                    "tc_id": 15,
+                    "tc_id": 17,
                     "comment": "BXMSS depth 20, state_ctr 1048575: leaf index equals state_ctr",
                     "state_ctr": 1048575,
                     "expected": [1048575, 235]
                 },
                 {
-                    "tc_id": 16,
+                    "tc_id": 18,
                     "comment": "state_ctr 1048576 with 1048576 leaves in BXMSS depth 20: counter past the last leaf, no leaf",
                     "state_ctr": 1048576,
                     "expected": null
+                },
+                {
+                    "tc_id": 19,
+                    "comment": "BXMSS depth 20, state_ctr 0: leaf index equals state_ctr",
+                    "state_ctr": 0,
+                    "expected": [0, 235]
+                },
+                {
+                    "tc_id": 20,
+                    "comment": "BXMSS depth 20, state_ctr 524288: leaf index equals state_ctr",
+                    "state_ctr": 524288,
+                    "expected": [524288, 235]
                 }
             ]
         },
@@ -137,16 +161,22 @@
             "sf_structure": "013F",
             "valid_tests": [
                 {
-                    "tc_id": 17,
+                    "tc_id": 21,
                     "comment": "BXMSS depth 63, state_ctr 9223372036854775807: leaf index equals state_ctr",
                     "state_ctr": 9223372036854775807,
                     "expected": [9223372036854775807, 192]
                 },
                 {
-                    "tc_id": 18,
+                    "tc_id": 22,
                     "comment": "state_ctr 9223372036854775808 with 9223372036854775808 leaves in BXMSS depth 63: counter past the last leaf, no leaf",
                     "state_ctr": 9223372036854775808,
                     "expected": null
+                },
+                {
+                    "tc_id": 23,
+                    "comment": "BXMSS depth 63, state_ctr 4611686018427387904: leaf index equals state_ctr",
+                    "state_ctr": 4611686018427387904,
+                    "expected": [4611686018427387904, 192]
                 }
             ]
         },
@@ -155,16 +185,22 @@
             "sf_structure": "0140",
             "valid_tests": [
                 {
-                    "tc_id": 19,
+                    "tc_id": 24,
                     "comment": "BXMSS depth 64, state_ctr 0: leaf index equals state_ctr (every 64-bit counter selects a leaf)",
                     "state_ctr": 0,
                     "expected": [0, 191]
                 },
                 {
-                    "tc_id": 20,
+                    "tc_id": 25,
                     "comment": "BXMSS depth 64, state_ctr 18446744073709551615: leaf index equals state_ctr (every 64-bit counter selects a leaf)",
                     "state_ctr": 18446744073709551615,
                     "expected": [18446744073709551615, 191]
+                },
+                {
+                    "tc_id": 26,
+                    "comment": "BXMSS depth 64, state_ctr 9223372036854775808: leaf index equals state_ctr (every 64-bit counter selects a leaf)",
+                    "state_ctr": 9223372036854775808,
+                    "expected": [9223372036854775808, 191]
                 }
             ]
         },
@@ -173,7 +209,7 @@
             "sf_structure": "0105",
             "valid_tests": [
                 {
-                    "tc_id": 21,
+                    "tc_id": 27,
                     "comment": "state_ctr null (stateless signing): no leaf",
                     "state_ctr": null,
                     "expected": null
@@ -185,9 +221,129 @@
             "sf_structure": "0005",
             "valid_tests": [
                 {
-                    "tc_id": 22,
+                    "tc_id": 28,
                     "comment": "state_ctr null (stateless signing): no leaf",
                     "state_ctr": null,
+                    "expected": null
+                }
+            ]
+        },
+        {
+            "tg_id": "U3",
+            "sf_structure": "0003",
+            "valid_tests": [
+                {
+                    "tc_id": 29,
+                    "comment": "UXMSS depth 3, state_ctr 3: last leaf, the left-most leaf at depth 3",
+                    "state_ctr": 3,
+                    "expected": [0, 252]
+                },
+                {
+                    "tc_id": 30,
+                    "comment": "state_ctr 4 with 4 leaves in UXMSS depth 3: counter past the last leaf, no leaf",
+                    "state_ctr": 4,
+                    "expected": null
+                }
+            ]
+        },
+        {
+            "tg_id": "B3",
+            "sf_structure": "0103",
+            "valid_tests": [
+                {
+                    "tc_id": 31,
+                    "comment": "BXMSS depth 3, state_ctr 7: leaf index equals state_ctr",
+                    "state_ctr": 7,
+                    "expected": [7, 252]
+                },
+                {
+                    "tc_id": 32,
+                    "comment": "state_ctr 8 with 8 leaves in BXMSS depth 3: counter past the last leaf, no leaf",
+                    "state_ctr": 8,
+                    "expected": null
+                }
+            ]
+        },
+        {
+            "tg_id": "U64",
+            "sf_structure": "0040",
+            "valid_tests": [
+                {
+                    "tc_id": 33,
+                    "comment": "UXMSS depth 64, state_ctr 62: right-hand leaf at depth 63",
+                    "state_ctr": 62,
+                    "expected": [1, 192]
+                },
+                {
+                    "tc_id": 34,
+                    "comment": "UXMSS depth 64, state_ctr 63: right-hand leaf at depth 64",
+                    "state_ctr": 63,
+                    "expected": [1, 191]
+                },
+                {
+                    "tc_id": 35,
+                    "comment": "UXMSS depth 64, state_ctr 64: last leaf, the left-most leaf at depth 64",
+                    "state_ctr": 64,
+                    "expected": [0, 191]
+                },
+                {
+                    "tc_id": 36,
+                    "comment": "state_ctr 65 with 65 leaves in UXMSS depth 64: counter past the last leaf, no leaf",
+                    "state_ctr": 65,
+                    "expected": null
+                }
+            ]
+        },
+        {
+            "tg_id": "B16",
+            "sf_structure": "0110",
+            "valid_tests": [
+                {
+                    "tc_id": 37,
+                    "comment": "BXMSS depth 16, state_ctr 0: leaf index equals state_ctr",
+                    "state_ctr": 0,
+                    "expected": [0, 239]
+                },
+                {
+                    "tc_id": 38,
+                    "comment": "BXMSS depth 16, state_ctr 32768: leaf index equals state_ctr",
+                    "state_ctr": 32768,
+                    "expected": [32768, 239]
+                },
+                {
+                    "tc_id": 39,
+                    "comment": "BXMSS depth 16, state_ctr 65535: leaf index equals state_ctr",
+                    "state_ctr": 65535,
+                    "expected": [65535, 239]
+                },
+                {
+                    "tc_id": 40,
+                    "comment": "state_ctr 65536 with 65536 leaves in BXMSS depth 16: counter past the last leaf, no leaf",
+                    "state_ctr": 65536,
+                    "expected": null
+                }
+            ]
+        },
+        {
+            "tg_id": "B2",
+            "sf_structure": "0102",
+            "valid_tests": [
+                {
+                    "tc_id": 41,
+                    "comment": "state_ctr 4 with 4 leaves in BXMSS depth 2: counter past the last leaf, no leaf",
+                    "state_ctr": 4,
+                    "expected": null
+                }
+            ]
+        },
+        {
+            "tg_id": "U2",
+            "sf_structure": "0002",
+            "valid_tests": [
+                {
+                    "tc_id": 42,
+                    "comment": "state_ctr 3 with 3 leaves in UXMSS depth 2: counter past the last leaf, no leaf",
+                    "state_ctr": 3,
                     "expected": null
                 }
             ]

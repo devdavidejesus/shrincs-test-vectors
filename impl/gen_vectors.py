@@ -1,7 +1,17 @@
 """
 gen_vectors.py -- deterministic SHRINCS test vectors from shrincs_indep.py.
 
-Usage:  python3 -I gen_vectors.py [output.json]      (default: vectors.json here)
+Usage:  python3 -I gen_vectors.py [output.json] [--jobs N]   (default: vectors.json here, N = 2)
+
+The version 1 cases are built first, by the code below, unchanged; the cases
+added in version 2 come from gen_vectors_v2.py and are appended after them in
+every section, so the version 1 arrays are an exact prefix of the output.
+The large BXMSS keys (depth 16 and 20) are computed in N worker processes;
+the output does not depend on N.
+
+Development only: --reuse-large old.json takes the B16/B20 keys and signatures
+from an earlier output instead of recomputing them (about 8 minutes on two
+cores). Never use it for a release build.
 
 Every input is derived from fixed labels:
     seed48(label)  = SHA256(P + label + 0x00) || SHA256(P + label + 0x01)[:16]
@@ -21,6 +31,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import shrincs_indep as S      # noqa: E402
+import gen_vectors_v2 as V2    # noqa: E402
 
 P = b"SHRINCS-indep-vectors/v1/"
 
@@ -105,8 +116,28 @@ def sl_intermediates(sk, msg, ctx, opt_rand):
     return {"R": hx(R), "fors_digest": hx(md), "tree_index": ti, "leaf_index": li}
 
 
+def parse_args(argv):
+    out_path, nproc, reuse = os.path.join(HERE, "vectors.json"), 2, None
+    i = 0
+    pos = []
+    while i < len(argv):
+        if argv[i] == "--jobs":
+            nproc = int(argv[i + 1])
+            i += 2
+        elif argv[i] == "--reuse-large":
+            with open(argv[i + 1]) as f:
+                reuse = json.load(f)
+            i += 2
+        else:
+            pos.append(argv[i])
+            i += 1
+    if pos:
+        out_path = pos[0]
+    return out_path, nproc, reuse
+
+
 def main():
-    out_path = sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "vectors.json")
+    out_path, nproc, reuse = parse_args(sys.argv[1:])
     t0 = time.perf_counter()
     timing = {}
 
@@ -336,13 +367,19 @@ def main():
                             "sl_root": hx(dg[:16]), "M": hx(b"abc"),
                             "result": hx(S.H_msg_sl(sk_seed, pk_seed, dg[:16], b"abc"))})
 
+    # ---------------- version 2 cases ----------------
+    info = V2.add_v2(V, keys, MSGS, CTXS, leaf_intermediates, sl_intermediates, tm, nproc, reuse)
+
     # ---------------- self-check every vector ----------------
     for v in V["verify"]:
-        got = S.shrincs_verify(bytes.fromhex(v["message"]), bytes.fromhex(v["signature"]),
-                               bytes.fromhex(v["ctx"]), bytes.fromhex(v["pubkey"]))
+        args = (bytes.fromhex(v["message"]), bytes.fromhex(v["signature"]),
+                bytes.fromhex(v["ctx"]), bytes.fromhex(v["pubkey"]))
+        got = S.shrincs_verify(*args)
         assert got == v["expected"], v["id"]
+        assert (V2.reject_stage(*args) == "ok") == v["expected"], v["id"]
     for v in V["keygen"]:
-        if "seckey" in v:
+        if "seckey" in v and v["id"][len("keygen-"):] not in V["meta"]["large_keys"]:
+            # (the large keys were checked against a recursive evaluation of sf_root)
             assert S.shrincs_seckey_matches_seed(bytes.fromhex(v["seckey"]))
 
     data = json.dumps(V, indent=1, sort_keys=True) + "\n"
@@ -353,6 +390,12 @@ def main():
     print("counts", counts, "total", sum(counts.values()))
     for kk, v in sorted(timing.items()):
         print("  %-8s n=%-3d total=%.2fs max=%.3fs" % (kk, len(v), sum(v), max(v)))
+    for kk, v in info["timings"].items():
+        print("  %-52s %8.1fs" % (kk, v))
+    print("rejection stages of the version 2 invalid cases:", dict(sorted(info["stage_count"].items())))
+    print("cases isolating each stage (only that check rejects them):", info["isolation"])
+    if info["skipped"]:
+        print("skipped as duplicates of earlier cases:", ", ".join(info["skipped"]))
     print("elapsed %.1fs" % (time.perf_counter() - t0))
 
 

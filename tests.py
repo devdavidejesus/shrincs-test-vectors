@@ -2,10 +2,30 @@
 """Run a SHRINCS implementation against the per-API test vectors.
 
 Usage:
-    python3 -I tests.py path/to/implementation.py [vectors_dir] [-q]
+    python3 -I tests.py path/to/implementation.py [vectors_dir] [options]
 
-vectors_dir defaults to the `vectors` directory next to this script. With -q
-only failing cases and the totals are printed.
+Options:
+    --large       run the large set (vectors/large: BXMSS depth 16 and 20)
+                  instead of the main set
+    --all         run the main set and then the large set
+    -q            print only failing cases and the totals
+    --fail-fast   stop at the first failing check (exit status 1)
+    --verify-only run only the cheap checks: skip key generation and signing
+                  (the verification of every signature, the failure cases and
+                  the consistency checks of `intermediates` still run). Meant
+                  for the large set, whose key generation and signing need the
+                  whole BXMSS tree; the skipped checks are counted and reported
+    --timing F    write the time taken by every case to the JSON file F
+    --keys K,...  run only the key generation cases and sign_verify groups of
+                  these keys: group names as in tg_id, case-sensitive (the
+                  large set has B16 and B20, e.g. --large --keys B16). A name
+                  that matches no case of the selected set is a usage error
+
+vectors_dir defaults to the `vectors` directory next to this script; the
+files of the four kinds below that exist in it are run (the large set has only
+keygen_vectors.json and sign_verify_vectors.json). Exit status: 0 if every
+check passed, 1 if one failed, 2 for a usage error, 3 if the implementation
+could not be loaded.
 
 The implementation is loaded from the given file and must provide:
 
@@ -30,13 +50,13 @@ Byte strings are `bytes`. An error is a returned `Err` object, either one whose
 one whose `name` attribute equals the error type, or a raised exception whose
 class name is the error type.
 
-Every case of the four JSON files is run. A valid case of
-sign_verify_vectors.json holds two checks (signing gives `expected`, and
-verifying it returns true), so the files hold 198 checks in all, one per case
-of the original vectors.json. Some extra consistency checks run too (keys
-against `shrincs_pubkey_from_seckey`, `leaf` against `shrincs_sf_leaf_select`,
-and `intermediates` against the signature bytes and the message functions);
-they are reported apart and must also pass.
+Every case of the JSON files is run. A valid case of sign_verify_vectors.json
+holds two checks (signing gives `expected`, and verifying it returns true), so
+the files hold one check per case of the original vectors.json (see
+vectors/test_vectors_summary.md for the numbers). Some extra consistency checks
+run too (keys against `shrincs_pubkey_from_seckey`, `leaf` against
+`shrincs_sf_leaf_select`, and `intermediates` against the signature bytes and
+the message functions); they are reported apart and must also pass.
 """
 
 import importlib.util
@@ -79,15 +99,25 @@ class CheckFailed(Exception):
     pass
 
 
+class StopRun(Exception):
+    """Raised after the first failure when --fail-fast is given."""
+
+
 def check(cond, msg):
     if not cond:
         raise CheckFailed(msg)
 
 
 class Runner:
-    def __init__(self, mod, quiet):
+    def __init__(self, mod, quiet, fail_fast=False):
         self.mod = mod
         self.quiet = quiet
+        self.fail_fast = fail_fast
+        self.timing = []              # (file, label, seconds)
+        self.verify_only = False
+        self.keys = None
+        self.skipped = 0
+        self.current_file = None
         self.err_class = getattr(mod, "Err", None)
         self.total = [0, 0]           # counted checks: passed, run
         self.extra = [0, 0]           # extra consistency checks: passed, run
@@ -139,6 +169,7 @@ class Runner:
         if all of them pass."""
         failures = []
         names = []
+        t0 = time.perf_counter()
         for kind, items in (("counted", counted), ("extra", extra)):
             for name, thunk in items:
                 names.append(name)
@@ -154,14 +185,22 @@ class Runner:
                 bucket = stats["counted"] if kind == "counted" else stats["extra"]
                 bucket[1] += 1
                 bucket[0] += ok
+                if not ok and self.fail_fast:
+                    break
+            if failures and self.fail_fast:
+                break
+        self.timing.append((stats["name"], label, round(time.perf_counter() - t0, 4)))
         if failures:
             print("  FAIL  %s" % label)
             for f in failures:
                 print("        %s" % f)
+            if self.fail_fast:
+                raise StopRun()
         elif not self.quiet:
             print("  PASS  %s  (%s)" % (label, ", ".join(names)))
 
     def start_file(self, name, apis):
+        name = getattr(self, "prefix", "") + name
         print("== %s (%s)" % (name, apis))
         return {"name": name, "counted": [0, 0], "extra": [0, 0], "t0": time.perf_counter()}
 
@@ -196,13 +235,20 @@ def test_keygen(R, data):
     m = R.mod
     st = R.start_file("keygen_vectors.json", "shrincs_keygen")
     for c in data["valid_tests"]:
+        if R.keys is not None and c["tc_name"][len("keygen-"):] not in R.keys:
+            continue
         seed, sf = hx(c["seed"]), hx(c["sf_structure"])
         sk, pk = hx(c["expected"][0]), hx(c["expected"][1])
+        if R.verify_only:
+            R.skipped += 1
+            R.case(st, tc_label(c), [], [("pubkey_from_seckey", lambda: R.expect_value(
+                "shrincs_pubkey_from_seckey", m.shrincs_pubkey_from_seckey, (sk,), pk))])
+            continue
         R.case(st, tc_label(c),
                [("keygen", lambda: R.expect_value("shrincs_keygen", m.shrincs_keygen, (seed, sf), (sk, pk)))],
                [("pubkey_from_seckey", lambda: R.expect_value(
                    "shrincs_pubkey_from_seckey", m.shrincs_pubkey_from_seckey, (sk,), pk))])
-    for c in data["error_tests"]:
+    for c in data["error_tests"] if R.keys is None else []:
         seed, sf = hx(c["seed"]), hx(c["sf_structure"])
         R.case(st, tc_label(c),
                [("keygen error", lambda: R.expect_error("shrincs_keygen", m.shrincs_keygen, (seed, sf),
@@ -338,6 +384,8 @@ def test_sign_verify(R, data, keygen_data):
     ctxs = [hx(x) for x in data["ctxs"]]
     keygen_keys = {c["tc_name"]: c["expected"] for c in keygen_data["valid_tests"]}
     for g in data["test_groups"]:
+        if R.keys is not None and g["tg_id"] not in R.keys:
+            continue
         pubkeys = [hx(x) for x in g["pubkeys"]]
         seckeys = [hx(x) for x in g.get("seckeys", [])]
         sf = hx(g["sf_structure"]) if "sf_structure" in g else None
@@ -356,9 +404,11 @@ def test_sign_verify(R, data, keygen_data):
             opt_rand = hx_or_none(c["opt_rand"])
             sig = hx(c["expected"])
             leaf = None if c["leaf"] is None else tuple(c["leaf"])
-            R.case(st, tc_label(c), [
+            signing = [] if R.verify_only else [
                 ("sign", lambda: R.expect_value("shrincs_sign", m.shrincs_sign,
-                                                (msg, ctx, sk, c["state_ctr"], opt_rand), sig)),
+                                                (msg, ctx, sk, c["state_ctr"], opt_rand), sig))]
+            R.skipped += R.verify_only
+            R.case(st, tc_label(c), signing + [
                 ("verify", lambda: R.expect_bool("shrincs_verify", m.shrincs_verify, (msg, sig, ctx, pk), True)),
             ], [
                 ("leaf", lambda: R.expect_value("shrincs_sf_leaf_select", m.shrincs_sf_leaf_select,
@@ -385,31 +435,119 @@ def test_sign_verify(R, data, keygen_data):
     R.end_file(st)
 
 
-def main(argv):
-    args = [a for a in argv[1:] if a != "-q"]
-    quiet = "-q" in argv[1:]
-    if len(args) not in (1, 2):
-        print(__doc__.strip().split("\n\n")[1], file=sys.stderr)
-        return 2
-    vectors_dir = args[1] if len(args) == 2 else os.path.join(os.path.dirname(os.path.abspath(__file__)), "vectors")
-    mod = load_module(args[0])
-    R = Runner(mod, quiet)
+FILES = ["keygen_vectors.json", "leaf_select_vectors.json", "sign_verify_vectors.json", "primitives_vectors.json"]
 
+
+def run_dir(R, vectors_dir, tag):
     def load(name):
         with open(os.path.join(vectors_dir, name), "rb") as f:
             return json.loads(f.read())
 
-    keygen_data = load("keygen_vectors.json")
+    present = [n for n in FILES if os.path.exists(os.path.join(vectors_dir, n))]
+    print("#### %s set: %s" % (tag, vectors_dir))
+    print()
+    R.prefix = "" if tag == "main" else tag + "/"
+    keygen_data = load("keygen_vectors.json") if "keygen_vectors.json" in present else None
+    if keygen_data is not None:
+        test_keygen(R, keygen_data)
+    if "leaf_select_vectors.json" in present:
+        test_leaf_select(R, load("leaf_select_vectors.json"))
+    if "sign_verify_vectors.json" in present:
+        test_sign_verify(R, load("sign_verify_vectors.json"), keygen_data)
+    if "primitives_vectors.json" in present:
+        test_primitives(R, load("primitives_vectors.json"))
+
+
+class UsageError(Exception):
+    pass
+
+
+def check_dirs(dirs, keys):
+    """Usage checks before anything runs: the directories hold vector files,
+    and every name given to --keys selects at least one case."""
+    available = set()
+    for d, _ in dirs:
+        present = [n for n in FILES if os.path.exists(os.path.join(d, n))]
+        if not present:
+            raise UsageError("no vector files in %s" % d)
+        if "sign_verify_vectors.json" in present and "keygen_vectors.json" not in present:
+            raise UsageError("%s: sign_verify_vectors.json needs keygen_vectors.json next to it" % d)
+        if keys is None:
+            continue
+        if "keygen_vectors.json" in present:
+            with open(os.path.join(d, "keygen_vectors.json"), "rb") as f:
+                available |= {c["tc_name"][len("keygen-"):] for c in json.loads(f.read())["valid_tests"]}
+        if "sign_verify_vectors.json" in present:
+            with open(os.path.join(d, "sign_verify_vectors.json"), "rb") as f:
+                available |= {g["tg_id"] for g in json.loads(f.read())["test_groups"]}
+    if keys is not None:
+        unknown = sorted(keys - available)
+        if unknown:
+            raise UsageError("--keys: no case for %s; the selected set has the keys %s"
+                             % (", ".join(unknown), ", ".join(sorted(available))))
+
+
+def main(argv):
+    flags = {"-q", "--large", "--all", "--fail-fast", "--verify-only"}
+    args, timing_path, keys = [], None, None
+    i = 1
+    while i < len(argv):
+        if argv[i] == "--timing" and i + 1 < len(argv):
+            timing_path = argv[i + 1]
+            i += 2
+            continue
+        if argv[i] == "--keys" and i + 1 < len(argv):
+            keys = set(argv[i + 1].split(","))
+            i += 2
+            continue
+        args.append(argv[i])
+        i += 1
+    opts = {a for a in args if a in flags}
+    args = [a for a in args if a not in flags]
+    if len(args) not in (1, 2) or any(a.startswith("-") for a in args) or {"--large", "--all"} <= opts:
+        print(__doc__.strip().split("\n\n")[1], file=sys.stderr)
+        return 2
+    here = os.path.join(os.path.dirname(os.path.abspath(__file__)), "vectors")
+    base = args[1] if len(args) == 2 else here
+    if "--large" in opts:
+        dirs = [(os.path.join(base, "large"), "large")]
+    elif "--all" in opts:
+        dirs = [(base, "main"), (os.path.join(base, "large"), "large")]
+    else:
+        dirs = [(base, "main")]
+    try:
+        check_dirs(dirs, keys)
+    except UsageError as e:
+        print("tests.py: %s" % e, file=sys.stderr)
+        return 2
+    try:
+        mod = load_module(args[0])
+    except Exception as e:         # syntax error, failing import-time check, ...
+        print("LOAD ERROR: %s: %s" % (type(e).__name__, e))
+        return 3
+    R = Runner(mod, "-q" in opts, "--fail-fast" in opts)
+    R.verify_only = "--verify-only" in opts
+    R.keys = keys
     t0 = time.perf_counter()
-    test_keygen(R, keygen_data)
-    test_leaf_select(R, load("leaf_select_vectors.json"))
-    test_sign_verify(R, load("sign_verify_vectors.json"), keygen_data)
-    test_primitives(R, load("primitives_vectors.json"))
+    try:
+        for d, tag in dirs:
+            run_dir(R, d, tag)
+    except StopRun:
+        print("stopped at the first failure (--fail-fast)")
+        return 1
+    finally:
+        if timing_path is not None:
+            with open(timing_path, "w") as f:
+                json.dump([{"file": a, "case": b, "seconds": c} for a, b, c in R.timing], f, indent=1)
 
     print("Summary")
     for name, c, x, status in R.files:
-        print("  %-26s %3d/%-3d checks  %2d/%-2d extra  %s" % (name, c[0], c[1], x[0], x[1], status))
+        print("  %-32s %3d/%-3d checks  %3d/%-3d extra  %s" % (name, c[0], c[1], x[0], x[1], status))
     ok = R.total[0] == R.total[1] and R.extra[0] == R.extra[1]
+    if keys is not None:
+        print("--keys: only the cases of %s were run" % ", ".join(sorted(keys)))
+    if R.skipped:
+        print("--verify-only: %d key generation and signing checks were not run" % R.skipped)
     print("TOTAL %d/%d checks, %d/%d extra checks, %.1fs: %s" % (
         R.total[0], R.total[1], R.extra[0], R.extra[1], time.perf_counter() - t0, "PASS" if ok else "FAIL"))
     return 0 if ok else 1

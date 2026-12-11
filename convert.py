@@ -7,9 +7,12 @@ Usage:
 
 output_dir defaults to the `vectors` directory next to this script. The script
 writes keygen_vectors.json, leaf_select_vectors.json, sign_verify_vectors.json,
-primitives_vectors.json and test_vectors_summary.md. Only the Python standard
-library is used, and the output is deterministic: running it twice on the same
-input gives byte-identical files.
+primitives_vectors.json and test_vectors_summary.md there, and the cases of the
+large keys (meta.large_keys: BXMSS depth 16 and 20, whose key generation and
+signing take minutes) to output_dir/large/keygen_vectors.json and
+output_dir/large/sign_verify_vectors.json. Only the Python standard library is
+used, and the output is deterministic: running it twice on the same input gives
+byte-identical files.
 
 No test case is added, removed or changed. Every case of the input is checked
 against the rules this layout relies on (for example that each valid
@@ -30,9 +33,17 @@ import sys
 
 DERIVATION_PREFIX = b"SHRINCS-indep-vectors/v1/"
 
-# Named messages and contexts of the input, in pool order.
-NAMED_MSGS = ["empty", "abc", "m32", "m1000"]
-NAMED_CTXS = ["empty", "btc", "c255"]
+# Named messages and contexts of the input, in pool order (version 1 names first).
+NAMED_MSGS = ["empty", "abc", "m32", "m1000", "m1"]
+NAMED_CTXS = ["empty", "btc", "c255", "c1", "other"]
+MSG_LABELS = ["msg/m32", "msg/m1000", "msg/m1"]
+CTX_LABELS = ["ctx/c255", "ctx/c256", "ctx/c1"]
+
+# Number of cases per section of the input (version 1 counts in comments).
+EXPECTED_COUNTS = {"keygen": 27, "leaf_select": 42, "primitives": 10, "sign": 118, "verify": 492}
+# version 1: keygen 19, leaf_select 22, primitives 10, sign 60, verify 87
+
+V2_FAIL_PREFIX = "verify-bad-v2-"
 
 SHAPE_NAMES = {0: "UXMSS", 1: "BXMSS"}
 FXMSS_HEIGHT = 255
@@ -199,9 +210,14 @@ class Pool:
         return self.items.index(hx)
 
 
+ROOT_NAMES = {}                     # 16-byte root hex -> "sl_root of keygen-X", filled by convert()
+
+
 def describe_pool_entry(hx, earlier, kind_labels):
     """Plain description of a message/context, checked against the bytes."""
     b = bytes.fromhex(hx)
+    if len(b) == 256 and b[16:] == bytes_n("v2/ctx-tail", 240) and b[:16].hex() in ROOT_NAMES:
+        return "%s followed by bytes_n('v2/ctx-tail', 240) (256 bytes)" % ROOT_NAMES[b[:16].hex()]
     for label in kind_labels:
         if b and b == bytes_n(label, len(b)):
             return "bytes_n('%s', %d)" % (label, len(b))
@@ -227,9 +243,9 @@ def describe_pool_entry(hx, earlier, kind_labels):
 
 def convert(V):
     meta = V["meta"]
-    for sec, n in [("keygen", 19), ("leaf_select", 22), ("primitives", 10),
-                   ("sign", 60), ("verify", 87)]:
+    for sec, n in EXPECTED_COUNTS.items():
         require(len(V[sec]) == n, "unexpected count in %s: %d" % (sec, len(V[sec])))
+    large_keys = meta["large_keys"]
     require(sorted(meta["messages"]) == sorted(NAMED_MSGS), "unexpected meta.messages")
     require(sorted(meta["contexts"]) == sorted(NAMED_CTXS), "unexpected meta.contexts")
 
@@ -247,7 +263,7 @@ def convert(V):
                 require(bytes_n(entry["label"], len(b)) == b, "meta label mismatch: " + name)
 
     # ---------------- keygen ----------------
-    kg_valid, kg_error = [], []
+    kg_valid, kg_error, kg_large = [], [], []
     keys = {}                       # tg_id -> keygen case
     for c in V["keygen"]:
         seed = bytes.fromhex(c["seed"])
@@ -274,7 +290,7 @@ def convert(V):
                     and sk[32:64] + sk[66:82] == bytes.fromhex(c["pubkey"]),
                     "seckey/pubkey layout: " + c["id"])
             keys[c["id"][len("keygen-"):]] = c
-            kg_valid.append({
+            (kg_large if c["id"][len("keygen-"):] in large_keys else kg_valid).append({
                 "tc_name": c["id"],
                 "comment": "Valid sf_structure %s (%s)" % (up(c["sf_structure"]),
                                                           describe_structure(c["sf_structure"])),
@@ -283,8 +299,15 @@ def convert(V):
                 "sf_structure": up(c["sf_structure"]),
                 "expected": [up(c["seckey"]), up(c["pubkey"])],
             })
+    require(sorted(k for k in keys if k in large_keys) == sorted(large_keys), "large keys missing")
+    for kid, kc in keys.items():
+        pk = kc["pubkey"]
+        ROOT_NAMES[pk[32:64]] = "the sl_root of keygen-" + kid
+        ROOT_NAMES[pk[64:96]] = "the sf_root of keygen-" + kid
     keygen_out = {"valid_tests": kg_valid, "error_tests": kg_error}
     assign_tc_ids([kg_valid, kg_error])
+    keygen_large_out = {"valid_tests": kg_large, "error_tests": []}
+    assign_tc_ids([kg_large])
 
     # ---------------- leaf_select ----------------
     ls_groups = []
@@ -292,12 +315,17 @@ def convert(V):
         require(set(c) == {"sf_structure", "state_ctr", "result"}, "leaf_select fields")
         sf = c["sf_structure"]
         require(structure_problem(sf) is None, "leaf_select with invalid structure")
-        if not ls_groups or ls_groups[-1]["sf_structure"] != up(sf):
+        # one group per structure, in order of first appearance; a structure seen
+        # again later (version 2 cases) adds its cases to the existing group
+        grp = next((g for g in ls_groups if g["sf_structure"] == up(sf)), None)
+        if grp is None:
             shape, depth = bytes.fromhex(sf)
             tg_id = "%s%d" % ("U" if shape == 0 else "B", depth)
-            require(all(g["tg_id"] != tg_id for g in ls_groups),
-                    "leaf_select cases of one structure must be consecutive")
-            ls_groups.append({"tg_id": tg_id, "sf_structure": up(sf), "valid_tests": []})
+            require(all(g["tg_id"] != tg_id for g in ls_groups), "duplicate leaf_select tg_id")
+            grp = {"tg_id": tg_id, "sf_structure": up(sf), "valid_tests": []}
+            ls_groups.append(grp)
+        require(all(x["state_ctr"] != c["state_ctr"] for x in grp["valid_tests"]),
+                "repeated leaf_select case %s %r" % (sf, c["state_ctr"]))
         ctr, res = c["state_ctr"], c["result"]
         shape, depth = bytes.fromhex(sf)
         sname = describe_structure(sf)
@@ -321,7 +349,7 @@ def convert(V):
                 require(res == [ctr, FXMSS_HEIGHT - depth], "BXMSS rule")
                 extra = " (every 64-bit counter selects a leaf)" if depth >= FXMSS_INDEX_BITS else ""
                 comment = "%s, state_ctr %d: leaf index equals state_ctr%s" % (sname, ctr, extra)
-        ls_groups[-1]["valid_tests"].append({"comment": comment, "state_ctr": ctr, "expected": res})
+        grp["valid_tests"].append({"comment": comment, "state_ctr": ctr, "expected": res})
     leaf_out = {"test_groups": ls_groups}
     assign_tc_ids(group_case_lists(ls_groups, ["valid_tests"]))
 
@@ -553,6 +581,20 @@ def convert(V):
             g = owner
         require(g is synthetic or c["expected"] is False,
                 "positive verification outside the synthetic group: " + c["id"])
+        if c["id"].startswith(V2_FAIL_PREFIX):
+            # "From <signing id>: <what changed>; rejected at <stage>: <stage text>"
+            m = re.fullmatch(r"From (sign-[^:]+): (.+); rejected at ([a-z0-9-]+): ([^;]+)"
+                             r"(; isolated: it verifies if this check alone is removed)?", c["comment"])
+            require(m is not None, "comment format: " + c["id"])
+            base = sign_by_id.get(m.group(1))
+            require(base is not None and "signature" in base, "unknown base signature: " + c["id"])
+            require(c["id"].startswith(V2_FAIL_PREFIX + m.group(1)[len("sign-"):] + "-"), "id vs base: " + c["id"])
+            require(g is not synthetic and base["key"] == "keygen-" + g["tg_id"],
+                    "case not in the group of its base signature: " + c["id"])
+            require(meta["v2_reject_stages"].get(m.group(3)) == m.group(4), "rejection stage: " + c["id"])
+            require(c["expected"] is False, c["id"])
+            iso = c["id"] in meta["v2_isolation"]["isolating_cases"].get(m.group(3), [])
+            require(iso == (m.group(5) is not None), "isolation note: " + c["id"])
         if c["pubkey"] not in g["pubkeys"]:
             g["pubkeys"].append(c["pubkey"])
         case = {
@@ -566,15 +608,8 @@ def convert(V):
         g["verify_pass_tests" if c["expected"] else "verify_fail_tests"].append(case)
     valid_ids = {c["id"] for c in V["sign"] if "result" not in c}
     require(folded == valid_ids, "every valid signature needs exactly one verify-ok case")
-    require(len(synthetic["verify_pass_tests"]) == 6 and len(synthetic["verify_fail_tests"]) == 1,
+    require(len(synthetic["verify_pass_tests"]) == 6 and len(synthetic["verify_fail_tests"]) == 3,
             "unexpected synthetic split")
-
-    # pool descriptions (checked against the bytes)
-    msg_desc, ctx_desc = [], []
-    for hx in msgs.items:
-        msg_desc.append((hx, describe_pool_entry(hx, msg_desc, ["msg/m32", "msg/m1000"])))
-    for hx in ctxs.items:
-        ctx_desc.append((hx, describe_pool_entry(hx, ctx_desc, ["ctx/c255", "ctx/c256"])))
 
     key_desc = {}                    # (tg_id, "seckeys"/"pubkeys", index) -> text
     for g in list(groups.values()) + [synthetic]:
@@ -596,6 +631,8 @@ def convert(V):
             b = bytes.fromhex(pk)
             if i == 0:
                 text = "keygen output (%s)" % ("keygen-" + g["tg_id"])
+            elif not b:
+                text = "empty (0 bytes)"
             elif b == pk0[:len(b)]:
                 text = "the first %d bytes of pubkeys[0]" % len(b)
             elif b == pk0 + b"\x00":
@@ -606,29 +643,59 @@ def convert(V):
                 text = "pubkeys[0] with bit %d of byte %d flipped (%s)" % (d[1], d[0], pk_field(d[0]))
             key_desc[(g["tg_id"], "pubkeys", i)] = text
 
-    out_groups = []
-    for g in list(groups.values()) + [synthetic]:
-        og = {"tg_id": g["tg_id"]}
-        if g is not synthetic:
-            og["sf_structure"] = g["sf_structure"]
-            og["seckeys"] = [up(x) for x in g["seckeys"]]
-        og["pubkeys"] = [up(x) for x in g["pubkeys"]]
-        names = (["valid_tests", "sign_error_tests", "verify_fail_tests"] if g is not synthetic
-                 else ["verify_pass_tests", "verify_fail_tests"])
-        for n in names:
-            og[n] = g[n]
-        out_groups.append(og)
-    sv_out = {"msgs": [up(x) for x in msgs.items], "ctxs": [up(x) for x in ctxs.items],
-              "test_groups": out_groups}
-    assign_tc_ids(group_case_lists(out_groups, ["valid_tests", "sign_error_tests",
-                                                "verify_pass_tests", "verify_fail_tests"]))
+    def build_file(group_list):
+        """One sign_verify file: its groups and its own msgs/ctxs pools. The
+        cases above hold indices into the global pools; they are renumbered
+        into the pools of this file (named entries first, then by first use)."""
+        out_groups = []
+        for g in group_list:
+            og = {"tg_id": g["tg_id"]}
+            if g is not synthetic:
+                og["sf_structure"] = g["sf_structure"]
+                og["seckeys"] = [up(x) for x in g["seckeys"]]
+            og["pubkeys"] = [up(x) for x in g["pubkeys"]]
+            names = (["valid_tests", "sign_error_tests", "verify_fail_tests"] if g is not synthetic
+                     else ["verify_pass_tests", "verify_fail_tests"])
+            for n in names:
+                og[n] = [dict(c) for c in g[n]]
+            out_groups.append(og)
+        cases = [c for og in out_groups for n in ("valid_tests", "sign_error_tests", "verify_pass_tests",
+                                                    "verify_fail_tests") for c in og.get(n, [])]
+        used_m = sorted({c["msg_index"] for c in cases})
+        used_c = sorted({c["ctx_index"] for c in cases})
+        remap_m = {gi: i for i, gi in enumerate(used_m)}
+        remap_c = {gi: i for i, gi in enumerate(used_c)}
+        for c in cases:
+            c["msg_index"] = remap_m[c["msg_index"]]
+            c["ctx_index"] = remap_c[c["ctx_index"]]
+        mitems = [msgs.items[i] for i in used_m]
+        citems = [ctxs.items[i] for i in used_c]
+        assign_tc_ids(group_case_lists(out_groups, ["valid_tests", "sign_error_tests",
+                                                    "verify_pass_tests", "verify_fail_tests"]))
+        # pool descriptions (checked against the bytes)
+        msg_desc, ctx_desc = [], []
+        for hx in mitems:
+            msg_desc.append((hx, describe_pool_entry(hx, msg_desc, MSG_LABELS)))
+        for hx in citems:
+            ctx_desc.append((hx, describe_pool_entry(hx, ctx_desc, CTX_LABELS)))
+        return ({"msgs": [up(x) for x in mitems], "ctxs": [up(x) for x in citems], "test_groups": out_groups},
+                msg_desc, ctx_desc)
+
+    main_groups = [g for g in groups.values() if g["tg_id"] not in large_keys] + [synthetic]
+    big_groups = [g for g in groups.values() if g["tg_id"] in large_keys]
+    for g in big_groups:
+        require(not g["sign_error_tests"], "sign error cases in a large group")
+    sv_out, msg_desc, ctx_desc = build_file(main_groups)
+    sv_large_out, msg_desc_l, ctx_desc_l = build_file(big_groups)
 
     # the valid signature each group's verify failure cases start from
     fail_bases = []
     for g in groups.values():
         if not g["verify_fail_tests"]:
             continue
-        sigs = {c["signature"] for c in g["verify_fail_tests"]}
+        sigs = {c["signature"] for c in g["verify_fail_tests"] if not c["tc_name"].startswith(V2_FAIL_PREFIX)}
+        if not sigs:
+            continue
         base = [v["tc_name"] for v in g["valid_tests"] if v["expected"] in sigs]
         base_sigs = {v["expected"] for v in g["valid_tests"] if v["expected"] in sigs}
         require(len(base_sigs) == 1, "verify failures of %s start from several signatures" % g["tg_id"])
@@ -642,13 +709,16 @@ def convert(V):
         positions.append("[%d, %d]" % (int.from_bytes(sig[17:17 + wd], "big"), height))
     info_positions = ", ".join(positions)
 
-    info = {"synthetic_positions": info_positions, "msg_desc": msg_desc, "ctx_desc": ctx_desc, "key_desc": key_desc, "fail_bases": fail_bases}
-    return keygen_out, leaf_out, sv_out, prim_out, info
+    info = {"synthetic_positions": info_positions, "msg_desc": msg_desc, "ctx_desc": ctx_desc,
+            "msg_desc_large": msg_desc_l, "ctx_desc_large": ctx_desc_l, "key_desc": key_desc,
+            "fail_bases": fail_bases, "large_keys": large_keys}
+    return keygen_out, leaf_out, sv_out, prim_out, keygen_large_out, sv_large_out, info
 
 
 # --------------------------------------------------------------------------
 # Summary
 # --------------------------------------------------------------------------
+
 
 def count_rows(obj, arrays):
     if "test_groups" in obj:
@@ -656,18 +726,38 @@ def count_rows(obj, arrays):
     return [(a, len(obj[a])) for a in arrays]
 
 
-def render_summary(keygen_out, leaf_out, sv_out, prim_out, info, input_sha):
+SV_ARRAYS = ["valid_tests", "sign_error_tests", "verify_pass_tests", "verify_fail_tests"]
+
+
+def big_int_tc_ids(leaf_out):
+    """tc_ids of leaf_select cases holding integers above 2**53."""
+    out = []
+    for g in leaf_out["test_groups"]:
+        for c in g["valid_tests"]:
+            vals = [c["state_ctr"]] + (c["expected"] or [])
+            if any(isinstance(v, int) and v > 2**53 for v in vals):
+                out.append(c["tc_id"])
+    return out
+
+
+def render_summary(keygen_out, leaf_out, sv_out, prim_out, kg_large, sv_large, info, input_sha):
     kg = count_rows(keygen_out, ["valid_tests", "error_tests"])
     ls = count_rows(leaf_out, ["valid_tests"])
-    sv = count_rows(sv_out, ["valid_tests", "sign_error_tests", "verify_pass_tests", "verify_fail_tests"])
+    sv = count_rows(sv_out, SV_ARRAYS)
     pr = count_rows(prim_out, ["valid_tests"])
+    kgl = count_rows(kg_large, ["valid_tests", "error_tests"])
+    svl = count_rows(sv_large, SV_ARRAYS)
 
     def arrays(rows):
         return ", ".join("`%s` (%d)" % r for r in rows)
 
-    n_valid = sv[0][1]
-    total_checks = (sum(n for _, n in kg) + sum(n for _, n in ls) + sum(n for _, n in pr)
-                    + sum(n for _, n in sv) + n_valid)
+    def checks(rows_list, valid_rows):
+        return sum(n for rows in rows_list for _, n in rows) + sum(r[0][1] for r in valid_rows)
+
+    main_checks = checks([kg, ls, pr, sv], [sv])
+    large_checks = checks([kgl, svl], [svl])
+    v2_fail = sum(1 for g in sv_out["test_groups"] + sv_large["test_groups"]
+                  for c in g.get("verify_fail_tests", []) if c["tc_name"].startswith(V2_FAIL_PREFIX))
 
     lines = []
     w = lines.append
@@ -683,32 +773,53 @@ def render_summary(keygen_out, leaf_out, sv_out, prim_out, info, input_sha):
     w("(sha256 `%s`) from these files" % input_sha)
     w("and compares them one by one.")
     w("")
+    w("This is version 2 of the collection. Every case of version 1 is still here,")
+    w("unchanged; `roundtrip.py --subset` checks that against the version 1")
+    w("`vectors.json`.")
+    w("")
+    w("## Two sets")
+    w("")
+    w("The cases are split in two sets with the same layout:")
+    w("")
+    w("- the main set, in this folder: %d checks;" % main_checks)
+    w("- the large set, in `large/`: %d checks on the keys %s, real BXMSS trees of depth"
+      % (large_checks, " and ".join("`%s`" % k for k in info["large_keys"])))
+    w("  16 and 20. Their key generation, and every stateful signature on them, has to")
+    w("  compute the whole tree (`2**16` and `2**20` WOTS+C keys), which takes minutes in")
+    w("  a straightforward implementation, so the set is kept apart: run it when there")
+    w("  is time (`tests.py --large`).")
+    w("")
     w("| File | API tested | Specification section | Test case arrays |")
     w("|---|---|---|---|")
     w("| `keygen_vectors.json` | `shrincs_keygen` | SHRINCS Algorithms: `shrincs_keygen(...)`; SHRINCS Keys; FXMSS: Tree Shapes | %s |" % arrays(kg))
     w("| `leaf_select_vectors.json` | `shrincs_sf_leaf_select` | SHRINCS Algorithms: `shrincs_sf_leaf_select(...)`; FXMSS: Tree Shapes | %s |" % arrays(ls))
     w("| `sign_verify_vectors.json` | `shrincs_sign`, `shrincs_verify` | SHRINCS Algorithms: `shrincs_sign(...)`, `shrincs_verify(...)`; Contexts; On Managing State | %s |" % arrays(sv))
     w("| `primitives_vectors.json` | `wots_tw_message_to_indexes`, `F`, `PRF`, `H_grind`, `PRF_msg_sf`, `PRF_msg_sl`, `H_msg_sf`, `H_msg_sl` | WOTS-TW: `wots_tw_message_to_indexes(...)` and its Example; Hash and Pseudorandom Functions | %s |" % arrays(pr))
+    w("| `large/keygen_vectors.json` | `shrincs_keygen` | as above | %s |" % arrays(kgl))
+    w("| `large/sign_verify_vectors.json` | `shrincs_sign`, `shrincs_verify` | as above | %s |" % arrays(svl))
     w("")
-    w("Each valid case of `sign_verify_vectors.json` holds two checks: signing must give")
-    w("`expected`, and verifying `expected` must return true. Counted that way, the four")
-    w("files hold %d checks, one per case of `vectors.json`." % total_checks)
+    w("Each valid case of a `sign_verify_vectors.json` holds two checks: signing must")
+    w("give `expected`, and verifying `expected` must return true. Counted that way, the")
+    w("six files hold %d checks, one per case of `vectors.json`." % (main_checks + large_checks))
     w("")
     w("## Where the cases of vectors.json went")
     w("")
     w("| `vectors.json` | Cases | Here |")
     w("|---|---|---|")
-    w("| `keygen` | %d | `keygen_vectors.json`: `valid_tests` (%d), `error_tests` (%d) |" % (kg[0][1] + kg[1][1], kg[0][1], kg[1][1]))
+    w("| `keygen` | %d | `keygen_vectors.json`: `valid_tests` (%d), `error_tests` (%d); `large/keygen_vectors.json`: `valid_tests` (%d) |"
+      % (kg[0][1] + kg[1][1] + kgl[0][1], kg[0][1], kg[1][1], kgl[0][1]))
     w("| `leaf_select` | %d | `leaf_select_vectors.json`: `valid_tests` |" % ls[0][1])
     w("| `primitives` | %d | `primitives_vectors.json`: `valid_tests` |" % pr[0][1])
-    w("| `sign` | %d | `sign_verify_vectors.json`: `valid_tests` (%d), `sign_error_tests` (%d) |" % (sv[0][1] + sv[1][1], sv[0][1], sv[1][1]))
-    w("| `verify` | %d | `sign_verify_vectors.json`: the verification step of `valid_tests` (%d), `verify_pass_tests` (%d), `verify_fail_tests` (%d) |" % (sv[0][1] + sv[2][1] + sv[3][1], sv[0][1], sv[2][1], sv[3][1]))
+    w("| `sign` | %d | `sign_verify_vectors.json`: `valid_tests` (%d), `sign_error_tests` (%d); `large/sign_verify_vectors.json`: `valid_tests` (%d) |"
+      % (sv[0][1] + sv[1][1] + svl[0][1], sv[0][1], sv[1][1], svl[0][1]))
+    w("| `verify` | %d | the verification step of every `valid_tests` case (%d), `verify_pass_tests` (%d), `verify_fail_tests` (%d + %d in `large/`) |"
+      % (sv[0][1] + sv[2][1] + sv[3][1] + svl[0][1] + svl[3][1], sv[0][1] + svl[0][1], sv[2][1], sv[3][1], svl[3][1]))
     w("")
     w("The messages and contexts of every case (named in `meta.messages`/`meta.contexts`")
-    w("or given inline) became the `msgs` and `ctxs` lists. No case was added, removed or")
-    w("changed; `opt_rand_label` is `null` in every valid case that had no label. The")
-    w("`comment` of every case that had one is kept verbatim; cases without one got a")
-    w("new `comment`.")
+    w("or given inline) became the `msgs` and `ctxs` lists of each `sign_verify` file.")
+    w("No case was added, removed or changed by the conversion; `opt_rand_label` is")
+    w("`null` in every valid case that had no label. The `comment` of every case that had")
+    w("one is kept verbatim; cases without one got a new `comment`.")
     w("")
     w("## How test cases are laid out")
     w("")
@@ -729,22 +840,24 @@ def render_summary(keygen_out, leaf_out, sv_out, prim_out, info, input_sha):
     w("  and `ctxs`, because the same 1000-byte message and 255-byte context are used by")
     w("  many cases in many groups. (BIP-445 inlines `msg`; its messages are short.)")
     w("  Cases select them with `msg_index` and `ctx_index`. Keys live in the groups.")
+    w("  Each file has its own lists.")
     w("")
     w("## The key setups")
     w("")
-    w("`sign_verify` has one group per key from `keygen_vectors.json`, named after its")
-    w("structure (`tg_id` `U<d>` for UXMSS depth d, `B<d>` for BXMSS depth d), plus one")
-    w("group, `synthetic`, that holds only public keys.")
+    w("`sign_verify` has one group per key from `keygen_vectors.json` (or")
+    w("`large/keygen_vectors.json`), named after its structure (`tg_id` `U<d>` for UXMSS")
+    w("depth d, `B<d>` for BXMSS depth d), plus one group, `synthetic`, that holds only")
+    w("public keys.")
     w("")
     w("In a key group, `seckeys[0]` and `pubkeys[0]` are the key pair produced by the")
-    w("`keygen_vectors.json` case whose `tc_name` is `keygen-<tg_id>`, and")
-    w("`sf_structure` is the structure inside `seckeys[0]`. Valid cases always use entry 0.")
-    w("A few deliberately bad keys are appended after it, and only error and failure")
-    w("cases select them, so don't treat them as usable keys:")
+    w("keygen case whose `tc_name` is `keygen-<tg_id>`, and `sf_structure` is the")
+    w("structure inside `seckeys[0]`. Valid cases always use entry 0. A few deliberately")
+    w("bad keys are appended after it, and only error and failure cases select them, so")
+    w("don't treat them as usable keys:")
     w("")
     w("| Group | List | Index | Value |")
     w("|---|---|---|---|")
-    for g in sv_out["test_groups"]:
+    for g in sv_out["test_groups"] + sv_large["test_groups"]:
         if g["tg_id"] == "synthetic":
             continue
         for lst in ("seckeys", "pubkeys"):
@@ -758,29 +871,36 @@ def render_summary(keygen_out, leaf_out, sv_out, prim_out, info, input_sha):
     w("`verify_pass_tests` use the leaf positions `[leaf_index, leaf_height]` %s," % info["synthetic_positions"])
     w("which include leaf indices of `2**32` and above and depths above `BXMSS_MAX_DEPTH`. Each case")
     w("has its own `sf_root`, so `pubkeys` holds one public key per case, selected by")
-    w("`pubkey_index`; all of them share `pk_seed` and `sl_root`.")
+    w("`pubkey_index`; all of them share `pk_seed` and `sl_root`. These cases follow the verification")
+    w("algorithm of `shrincs_verify`, which accepts any leaf index below `2**min(leaf_depth, 64)`; a")
+    w("conforming signer would not produce indices of `2**32` and above (`fxmss_sign` and the Custom")
+    w("Shapes section use smaller indices). They check that a verifier adds no restriction of its own.")
     w("")
-    w("| Group | `sf_structure` | `seckeys` | `pubkeys` | `valid_tests` | `sign_error_tests` | `verify_pass_tests` | `verify_fail_tests` |")
-    w("|---|---|---|---|---|---|---|---|")
-    for g in sv_out["test_groups"]:
-        w("| `%s` | %s | %d | %d | %d | %d | %d | %d |" % (
-            g["tg_id"], ("`%s`" % g["sf_structure"]) if "sf_structure" in g else "-",
-            len(g.get("seckeys", [])), len(g["pubkeys"]), len(g.get("valid_tests", [])),
-            len(g.get("sign_error_tests", [])), len(g.get("verify_pass_tests", [])),
-            len(g.get("verify_fail_tests", []))))
+    w("| File | Group | `sf_structure` | `seckeys` | `pubkeys` | `valid_tests` | `sign_error_tests` | `verify_pass_tests` | `verify_fail_tests` |")
+    w("|---|---|---|---|---|---|---|---|---|")
+    for fname, out in (("main", sv_out), ("large", sv_large)):
+        for g in out["test_groups"]:
+            w("| %s | `%s` | %s | %d | %d | %d | %d | %d | %d |" % (
+                fname, g["tg_id"], ("`%s`" % g["sf_structure"]) if "sf_structure" in g else "-",
+                len(g.get("seckeys", [])), len(g["pubkeys"]), len(g.get("valid_tests", [])),
+                len(g.get("sign_error_tests", [])), len(g.get("verify_pass_tests", [])),
+                len(g.get("verify_fail_tests", []))))
     w("")
     w("## Messages and contexts")
     w("")
     w("`bytes_n(label, n)` is defined in [Input derivation](#input-derivation).")
     w("")
-    w("| List | Index | Length | Value |")
-    w("|---|---|---|---|")
-    for lst, desc in (("msgs", info["msg_desc"]), ("ctxs", info["ctx_desc"])):
-        for i, (hx, d) in enumerate(desc):
-            w("| `%s` | %d | %d | %s |" % (lst, i, len(hx) // 2, d))
+    w("| File | List | Index | Length | Value |")
+    w("|---|---|---|---|---|")
+    for fname, md, cd in (("main", info["msg_desc"], info["ctx_desc"]),
+                          ("large", info["msg_desc_large"], info["ctx_desc_large"])):
+        for lst, desc in (("msgs", md), ("ctxs", cd)):
+            for i, (hx, d) in enumerate(desc):
+                w("| %s | `%s` | %d | %d | %s |" % (fname, lst, i, len(hx) // 2, d))
     w("")
     long_ctxs = [str(i) for i, (hx, _) in enumerate(info["ctx_desc"]) if len(hx) // 2 > 255]
-    w("`ctxs` entries %s are longer than the 255 bytes a context may have." % " and ".join(long_ctxs))
+    w("In the main file, `ctxs` entries %s are longer than the 255 bytes a context may have."
+      % ", ".join(long_ctxs))
     w("")
     w("## Case kinds")
     w("")
@@ -809,13 +929,88 @@ def render_summary(keygen_out, leaf_out, sv_out, prim_out, info, input_sha):
     w("error results: every bad input makes it return false, so there is no")
     w("`verify_error_tests` array.")
     w("")
+    w("## Invalid signatures added in version 2")
+    w("")
+    w("The %d `verify_fail_tests` cases whose `tc_name` starts with `%s` were made" % (v2_fail, V2_FAIL_PREFIX))
+    w("by changing one valid signature of the same group (or the inputs it is checked")
+    w("with). Their `comment` has a fixed form:")
+    w("")
+    w("```")
+    w("From <tc_name of the valid case>: <what was changed>; rejected at <stage>: <why>")
+    w("```")
+    w("")
+    w("`<stage>` is the first check of the specification's `shrincs_verify` that fails,")
+    w("in the order the function runs them; `convert.py` checks that the base signature")
+    w("exists and is in the same group, and the generator checked the stage by running")
+    w("the checks one by one. An implementation only has to return false; the stage")
+    w("helps to find where a wrong `true` comes from.")
+    w("")
+    w("| Stage | Meaning |")
+    w("|---|---|")
+    for k, v in info["stages"].items():
+        w("| `%s` | %s |" % (k, v))
+    w("")
+    iso = info["isolation"]
+    w("### Isolation: cases that only one check rejects")
+    w("")
+    w("A case isolates a check when it is rejected by that check and by no other: the")
+    w("verification with that one check removed (in the lenient form below) returns")
+    w("true. The generator tried this for every failure case, version 1 and 2, and")
+    w("requires at least one isolating case in the main set for every check that can")
+    w("be isolated; version 2 cases that isolate their check end their `comment` with")
+    w("`isolated: it verifies if this check alone is removed`.")
+    w("")
+    large_ids = {c["tc_name"] for g in sv_large["test_groups"] for c in g.get("verify_fail_tests", [])}
+    w("| Stage | The check removed | Isolating cases, main set | With `large/` | For example |")
+    w("|---|---|---|---|---|")
+    for st, ids in iso["isolating_cases"].items():
+        main_n = sum(1 for i in ids if i not in large_ids)
+        w("| `%s` | %s | %d | %d | `%s` |" % (st, iso["lenient_forms"][st], main_n, len(ids), ids[0] if ids else "-"))
+    for st, why in iso["not_isolable"].items():
+        w("| `%s` | cannot be isolated: %s | 0 | 0 | - |" % (st, why))
+    w("")
+    w("The root stages (`sf-root`, `sl-root`) are isolated trivially: every case rejected at the final")
+    w("comparison verifies once that comparison is removed, so their counts are simply the numbers of")
+    w("cases rejected there.")
+    w("")
+    w("They cover the categories of the SHRINCS authors' negative vector generator")
+    w("(message, `sl_root` and `sf_root` flips, empty public key, randomizer flip,")
+    w("signature body flip, appended bytes, empty signature, missing and extra")
+    w("context, incorrect indicator, incorrect WOTS+C counter, WOTS+C counter whose")
+    w("indexes miss the constant sum, invalid FXMSS node index, and WOTS+C and WOTS-TW")
+    w("signatures whose chains were not iterated correctly; revision `eec73d1` of the")
+    w("authors' `negative-test-vectors` branch), on UXMSS and BXMSS keys, stateful and")
+    w("stateless signatures, plus these constructions:")
+    w("")
+    w("- `wots-c-constsum`: the chains signed for the first counter whose indexes do")
+    w("  not sum to `WOTS_C_CONSTANT_SUM`; only the constant-sum check rejects it.")
+    w("- `ctx256-aliased`: a signature made with the empty context on")
+    w("  `X || root || message`, checked with the 256-byte context `root || X`; only the")
+    w("  context length check rejects it (a verifier that wrote the length byte modulo")
+    w("  256 would hash the same bytes).")
+    w("- `pk-plus-00`: the public key followed by one zero byte; only the public key")
+    w("  length check rejects it.")
+    w("- `chains-sum-preserving` (WOTS+C) and `wots-tw-sum-preserving-l<layer>`: one")
+    w("  chain signed one step further and another one step back, so the chain")
+    w("  positions keep the required sum (WOTS+C) or checksum (WOTS-TW), and the")
+    w("  counter or checksum chains in the signature are still valid. Only the secret")
+    w("  key can move a chain back, so these were signed with it.")
+    w("- `chains-over-incremented` and `wots-tw-over-incremented`: every chain one step")
+    w("  further (capped at the last index), as in the authors' generator.")
+    w("- `counter-next-valid` and `chains-for-next-counter`: the counter, or the chains,")
+    w("  replaced by those of the next counter that also reaches the constant sum.")
+    w("- `index-other-regrind` and `indicator-depth-regrind`: a changed leaf index or")
+    w("  leaf height, with the counter ground again for the changed position.")
+    w("- `fors-neighbour-leaf`: a FORS secret of the leaf next to the selected one, with")
+    w("  the authentication path made consistent for it.")
+    w("")
     w("## Fields")
     w("")
+    bigs = big_int_tc_ids(leaf_out)
     w("All byte strings are uppercase hex, as in BIP-445. Integers are JSON numbers.")
-    w("`leaf_select` cases 17, 18 and 20 hold `2**63 - 1`, `2**63` and `2**64 - 1`, past")
-    w("the exact integer range of IEEE-754 doubles: a double-based parser maps the first")
-    w("two to the same value and the third to `2**64`, so parse integers as exact 64-bit")
-    w("values.")
+    w("`leaf_select` cases %s hold integers above `2**53`," % ", ".join(str(t) for t in bigs))
+    w("past the exact integer range of IEEE-754 doubles (for example `2**63 - 1`, `2**63`")
+    w("and `2**64 - 1`), so parse integers as exact 64-bit values.")
     w("")
     w("Common to every case:")
     w("")
@@ -898,16 +1093,19 @@ def render_summary(keygen_out, leaf_out, sv_out, prim_out, info, input_sha):
     w('P = "SHRINCS-indep-vectors/v1/"   (label and P as ASCII; the counter is one byte)')
     w("```")
     w("")
-    w("Seeds are `bytes_n(seed_label, 48)`. In `primitives`, the inputs are")
+    w("(Version 2 keeps the same `P`, so every version 1 input is unchanged.) Seeds are")
+    w("`bytes_n(seed_label, 48)`. In `primitives`, the inputs are")
     w("`bytes_n('prim/pk_seed', 16)`, `bytes_n('prim/sk_seed', 16)` and")
-    w("`bytes_n('prim/digest', 32)`, as each case's `comment` says. The verify failure")
+    w("`bytes_n('prim/digest', 32)`, as each case's `comment` says. The version 1 verify")
     bases = ["`%s` (group `%s`)" % (b, t) for t, b in info["fail_bases"]]
-    w("cases of the key groups take one valid signature of their group, %s," % " and ".join(bases))
+    w("failure cases of the key groups take one valid signature of their group, %s," % " and ".join(bases))
     w("and change one thing (the signature, the message, the context or the public key),")
-    w("as each `comment` says. `convert.py` checks every label against the bytes it")
-    w("describes. The synthetic key uses seed `bytes_n('seed/synthetic', 48)` (shape byte")
-    w("2, depth byte 7 in the PRF ADRS); the failing synthetic case signs at leaf")
-    w("[1024, 245] with path nodes `bytes_n('synthetic/badpath/j', 16)`.")
+    w("as each `comment` says; the version 2 ones name their base signature in the")
+    w("`comment`. `convert.py` checks every label against the bytes it describes. The")
+    w("synthetic key uses seed `bytes_n('seed/synthetic', 48)` (shape byte 2, depth byte 7")
+    w("in the PRF ADRS); the failing synthetic cases sign at leaf [1024, 245] with path")
+    w("nodes `bytes_n('synthetic/badpath/j', 16)` (version 1), and at [2**20, 235] and")
+    w("[2**63, 192] with path nodes `bytes_n('v2/synthetic/badpath/<depth>/j', 16)`.")
     w("")
     w("## Comments")
     w("")
@@ -926,28 +1124,36 @@ def main(argv):
         return 2
     in_path = argv[1]
     out_dir = argv[2] if len(argv) == 3 else os.path.join(os.path.dirname(os.path.abspath(__file__)), "vectors")
-    with open(in_path, "rb") as f:
-        raw = f.read()
+    try:
+        with open(in_path, "rb") as f:
+            raw = f.read()
+    except OSError as e:
+        print("convert.py: cannot read %s: %s" % (in_path, e.strerror), file=sys.stderr)
+        return 2
     input_sha = hashlib.sha256(raw).hexdigest()
     V = json.loads(raw)
     try:
-        keygen_out, leaf_out, sv_out, prim_out, info = convert(V)
-        summary = render_summary(keygen_out, leaf_out, sv_out, prim_out, info, input_sha)
+        keygen_out, leaf_out, sv_out, prim_out, kg_large, sv_large, info = convert(V)
+        info["stages"] = V["meta"]["v2_reject_stages"]
+        info["isolation"] = V["meta"]["v2_isolation"]
+        summary = render_summary(keygen_out, leaf_out, sv_out, prim_out, kg_large, sv_large, info, input_sha)
         outputs = [
             ("keygen_vectors.json", render_json(keygen_out)),
             ("leaf_select_vectors.json", render_json(leaf_out)),
             ("sign_verify_vectors.json", render_json(sv_out)),
             ("primitives_vectors.json", render_json(prim_out)),
             ("test_vectors_summary.md", summary),
+            (os.path.join("large", "keygen_vectors.json"), render_json(kg_large)),
+            (os.path.join("large", "sign_verify_vectors.json"), render_json(sv_large)),
         ]
     except ConversionError as e:
         print("convert.py: %s" % e, file=sys.stderr)
         return 1
-    os.makedirs(out_dir, exist_ok=True)
+    os.makedirs(os.path.join(out_dir, "large"), exist_ok=True)
     print("input %s sha256 %s" % (in_path, input_sha))
     for name, text in outputs:
         digest = write_file(os.path.join(out_dir, name), text)
-        print("wrote %-28s sha256 %s" % (name, digest))
+        print("wrote %-34s sha256 %s" % (name, digest))
     return 0
 
 

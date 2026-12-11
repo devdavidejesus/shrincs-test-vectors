@@ -3,16 +3,23 @@
 
 Usage:
     python3 -I roundtrip.py path/to/vectors.json [vectors_dir]
+    python3 -I roundtrip.py --subset path/to/old/vectors.json [vectors_dir]
     python3 -I roundtrip.py --mutation-test path/to/vectors.json [vectors_dir]
 
-vectors_dir defaults to the `vectors` directory next to this script.
+vectors_dir defaults to the `vectors` directory next to this script; the large
+set is read from vectors_dir/large.
 
-The first form checks the layout of the four JSON files (exact field sets,
-tc_id numbering, uppercase hex, indices in range), rebuilds every case of
-vectors.json from them (resolving message and context labels on the original
-side and pool indices on the new side), and compares the two, case by case and
-field by field. It prints one line per input section and exits with status 0
-only if all 198 cases match; any difference makes it exit with status 1.
+The first form checks the layout of the six JSON files (four in vectors_dir,
+two in vectors_dir/large: exact field sets, tc_id numbering, uppercase hex,
+indices in range), rebuilds every case of vectors.json from them (resolving
+message and context labels on the original side and pool indices on the new
+side), and compares the two, case by case and field by field. It prints one
+line per input section and exits with status 0 only if every case matches and
+the files hold no other case; any difference makes it exit with status 1.
+
+The --subset form does the same with an older vectors.json (version 1), except
+that the files may hold more cases: it checks that every case of the old file
+is present and identical (the `comment` too, where the old case had one).
 
 Comparison rules:
   * Byte strings are compared as lowercase hex, so the uppercase hex of the new
@@ -45,6 +52,8 @@ import tempfile
 
 FILES = ["keygen_vectors.json", "leaf_select_vectors.json",
          "sign_verify_vectors.json", "primitives_vectors.json"]
+LARGE_FILES = ["keygen_vectors.json", "sign_verify_vectors.json"]
+ALL_FILES = FILES + ["large/" + n for n in LARGE_FILES]
 
 HEX_RE = re.compile(r"(?:[0-9A-F]{2})*")
 
@@ -99,9 +108,9 @@ def index(lst, i, where):
 # Rebuild the original cases from the new files
 # --------------------------------------------------------------------------
 
-def rebuild_keygen(K):
-    keys_exactly(K, ["valid_tests", "error_tests"], "keygen")
-    check_tc_ids([K["valid_tests"], K["error_tests"]], "keygen")
+def rebuild_keygen(K, where="keygen"):
+    keys_exactly(K, ["valid_tests", "error_tests"], where)
+    check_tc_ids([K["valid_tests"], K["error_tests"]], where)
     out = []
     for c in K["valid_tests"]:
         w = "keygen tc %d" % c["tc_id"]
@@ -171,6 +180,7 @@ def rebuild_primitives(P):
 
 
 def rebuild_sign_verify(S):
+    need(isinstance(S, dict), "sign_verify: not an object")
     keys_exactly(S, ["msgs", "ctxs", "test_groups"], "sign_verify")
     msgs = [lo(x, "msgs") for x in S["msgs"]]
     ctxs = [lo(x, "ctxs") for x in S["ctxs"]]
@@ -264,6 +274,17 @@ def canonical_sign(c, meta):
     return c
 
 
+def describe_difference(a, b):
+    """Short description of how a and b differ; for strings, around the first
+    differing character, so that a difference near the end stays visible."""
+    if isinstance(a, str) and isinstance(b, str):
+        i = next((k for k in range(min(len(a), len(b))) if a[k] != b[k]), min(len(a), len(b)))
+        lo = max(0, i - 8)
+        return ("first difference at character %d (lengths %d and %d): ...%s... != ...%s..."
+                % (i, len(a), len(b), a[lo:i + 24], b[lo:i + 24]))
+    return "%s != %s" % (repr(a)[:60], repr(b)[:60])
+
+
 def compare(orig, new, where):
     """Compare one original case with its rebuilt form. Returns a list of problems."""
     new = dict(new)
@@ -279,35 +300,46 @@ def compare(orig, new, where):
         elif k not in new:
             problems.append("missing field %s" % k)
         elif o[k] != new[k] or type(o[k]) is not type(new[k]):
-            a, b = repr(o[k]), repr(new[k])
-            problems.append("%s: %s != %s" % (k, a[:60], b[:60]))
+            problems.append("%s: %s" % (k, describe_difference(o[k], new[k])))
     return ["%s: %s" % (where, p) for p in problems]
 
 
-def match_by_id(section, origs, news, problems):
-    by_id = {}
+def match_by_key(section, origs, news, problems, keyfn, subset=False):
+    """Match cases by keyfn(case) (unique on both sides)."""
+    by_key = {}
     for n in news:
-        if n["id"] in by_id:
-            problems.append("%s: duplicate id %s in the new files" % (section, n["id"]))
-        by_id[n["id"]] = n
+        k = keyfn(n)
+        if k in by_key:
+            problems.append("%s: duplicate case %r in the new files" % (section, k))
+        by_key[k] = n
     ok = 0
     seen = set()
     for o in origs:
-        n = by_id.get(o["id"])
+        k = keyfn(o)
+        n = by_key.get(k)
         if n is None:
-            problems.append("%s: %s missing from the new files" % (section, o["id"]))
+            problems.append("%s: %r missing from the new files" % (section, k))
             continue
-        seen.add(o["id"])
-        p = compare(o, n, "%s %s" % (section, o["id"]))
+        if k in seen:
+            problems.append("%s: duplicate case %r in vectors.json" % (section, k))
+        seen.add(k)
+        p = compare(o, n, "%s %r" % (section, k))
         problems.extend(p)
         ok += not p
-    for i in by_id:
-        if i not in seen:
-            problems.append("%s: %s is not in vectors.json" % (section, i))
+    if not subset:
+        for k in by_key:
+            if k not in seen:
+                problems.append("%s: %r is not in vectors.json" % (section, k))
     return ok
 
 
-def match_by_position(section, origs, news, problems):
+def match_by_id(section, origs, news, problems, subset=False):
+    return match_by_key(section, origs, news, problems, lambda c: c["id"], subset)
+
+
+def match_by_position(section, origs, news, problems, subset=False):
+    if subset and len(news) >= len(origs):
+        news = news[:len(origs)]
     if len(origs) != len(news):
         problems.append("%s: %d cases in vectors.json, %d in the new files" % (section, len(origs), len(news)))
     ok = 0
@@ -318,49 +350,68 @@ def match_by_position(section, origs, news, problems):
     return ok
 
 
-def run(vectors_json, vectors_dir):
+def run(vectors_json, vectors_dir, subset=False):
     with open(vectors_json, "rb") as f:
         raw = f.read()
     V = json.loads(raw)
-    print("vectors.json sha256 %s" % hashlib.sha256(raw).hexdigest())
+    print("vectors.json sha256 %s%s" % (hashlib.sha256(raw).hexdigest(),
+                                        "  (subset check: every case of this file must be in the new files)"
+                                        if subset else ""))
     new = {}
-    for name in FILES:
-        with open(os.path.join(vectors_dir, name), "rb") as f:
+    for name in ALL_FILES:
+        with open(os.path.join(vectors_dir, *name.split("/")), "rb") as f:
             new[name] = json.loads(f.read())
 
     problems = []
     results = []
     try:
         kg = rebuild_keygen(new["keygen_vectors.json"])
+        kgl = rebuild_keygen(new["large/keygen_vectors.json"], "large/keygen")
+        need(not new["large/keygen_vectors.json"]["error_tests"], "large/keygen: error_tests must be empty")
         ls = rebuild_leaf_select(new["leaf_select_vectors.json"])
         pr = rebuild_primitives(new["primitives_vectors.json"])
         sg, vf, msgs, ctxs = rebuild_sign_verify(new["sign_verify_vectors.json"])
+        sgl, vfl, msgsl, ctxsl = rebuild_sign_verify(new["large/sign_verify_vectors.json"])
     except (Mismatch, KeyError, TypeError, IndexError, AttributeError) as e:
         print("FAIL layout: %s: %s" % (type(e).__name__, e))
         return 1
 
     meta = V["meta"]
     orig_sign = [canonical_sign(c, meta) for c in V["sign"]]
-    results.append(("keygen", len(V["keygen"]), match_by_id("keygen", V["keygen"], kg, problems)))
+    results.append(("keygen", len(V["keygen"]), match_by_id("keygen", V["keygen"], kg + kgl, problems, subset)))
     results.append(("leaf_select", len(V["leaf_select"]),
-                    match_by_position("leaf_select", V["leaf_select"], ls, problems)))
+                    match_by_key("leaf_select", V["leaf_select"], ls, problems,
+                                 lambda c: (c["sf_structure"], c["state_ctr"]), subset)))
     results.append(("primitives", len(V["primitives"]),
-                    match_by_position("primitives", V["primitives"], pr, problems)))
-    results.append(("sign", len(V["sign"]), match_by_id("sign", orig_sign, sg, problems)))
-    results.append(("verify", len(V["verify"]), match_by_id("verify", V["verify"], vf, problems)))
+                    match_by_position("primitives", V["primitives"], pr, problems, subset)))
+    results.append(("sign", len(V["sign"]), match_by_id("sign", orig_sign, sg + sgl, problems, subset)))
+    results.append(("verify", len(V["verify"]), match_by_id("verify", V["verify"], vf + vfl, problems, subset)))
 
     # every named message and context of meta is in the pools
-    for table, pool in (("messages", msgs), ("contexts", ctxs)):
+    for table, pool in (("messages", msgs + msgsl), ("contexts", ctxs + ctxsl)):
         for k, v in sorted(meta[table].items()):
             if v["hex"] not in pool:
                 problems.append("meta.%s.%s is not in the new pools" % (table, k))
-    # nothing unused in the pools
-    used_m = {c["message"] for c in sg} | {c["message"] for c in vf}
-    used_c = {c["ctx"] for c in sg} | {c["ctx"] for c in vf}
-    if set(msgs) != used_m or len(set(msgs)) != len(msgs):
-        problems.append("msgs pool has unused or repeated entries")
-    if set(ctxs) != used_c or len(set(ctxs)) != len(ctxs):
-        problems.append("ctxs pool has unused or repeated entries")
+    # nothing unused in the pools of each file
+    for tag, s_, v_, m_, c_ in (("main", sg, vf, msgs, ctxs), ("large", sgl, vfl, msgsl, ctxsl)):
+        used_m = {c["message"] for c in s_} | {c["message"] for c in v_}
+        used_c = {c["ctx"] for c in s_} | {c["ctx"] for c in v_}
+        if set(m_) != used_m or len(set(m_)) != len(m_):
+            problems.append("%s: msgs pool has unused or repeated entries" % tag)
+        if set(c_) != used_c or len(set(c_)) != len(c_):
+            problems.append("%s: ctxs pool has unused or repeated entries" % tag)
+    # the large keys, and only they, live in large/
+    large = set(meta.get("large_keys", []))
+    if not subset:
+        for c in kg:
+            if c["id"][len("keygen-"):] in large:
+                problems.append("large key %s in the main keygen file" % c["id"])
+        for c in kgl:
+            if c["id"][len("keygen-"):] not in large:
+                problems.append("%s in large/ but not a large key" % c["id"])
+        for c in sgl:
+            if c["key"][len("keygen-"):] not in large:
+                problems.append("%s in large/ but not on a large key" % c["id"])
 
     total = sum(r[1] for r in results)
     good = sum(r[2] for r in results)
@@ -368,8 +419,10 @@ def run(vectors_json, vectors_dir):
         print("%-12s %3d/%-3d %s" % (name, ok, n, "OK" if ok == n else "DIFFERENT"))
     for p in problems:
         print("  " + p)
-    status = "OK" if (good == total == 198 and not problems) else "FAIL"
-    print("TOTAL %d/%d %s" % (good, total, status))
+    n_new = len(kg) + len(kgl) + len(ls) + len(pr) + len(sg) + len(sgl) + len(vf) + len(vfl)
+    status = "OK" if (good == total and not problems) else "FAIL"
+    print("TOTAL %d/%d %s%s" % (good, total, status,
+                                "  (the new files hold %d cases)" % n_new if subset else ""))
     return 0 if status == "OK" else 1
 
 
@@ -464,6 +517,14 @@ def mutations(new):
         ("primitives_vectors.json", "original comment of the worked example",
          ["test_groups", 0, "valid_tests", 0, "comment"], lambda v: v.upper()),
         ("primitives_vectors.json", "group renamed", ["test_groups", 6, "tg_id"], lambda v: "H_msg_sl"),
+        ("large/keygen_vectors.json", "pubkey of the depth-20 key, last nibble", ["valid_tests", 1, "expected", 1],
+         flip_hex),
+        ("large/sign_verify_vectors.json", "depth-20 valid signature, last nibble",
+         ["test_groups", 1, "valid_tests", 2, "expected"], flip_hex),
+        ("large/sign_verify_vectors.json", "depth-16 verify fail signature",
+         ["test_groups", 0, "verify_fail_tests", 0, "signature"], flip_hex),
+        ("large/sign_verify_vectors.json", "large state_ctr", ["test_groups", 1, "valid_tests", 1, "state_ctr"],
+         lambda v: v + 1),
     ]
     return m
 
@@ -471,8 +532,8 @@ def mutations(new):
 def mutation_test(vectors_json, vectors_dir):
     me = os.path.abspath(__file__)
     new = {}
-    for name in FILES:
-        with open(os.path.join(vectors_dir, name), "rb") as f:
+    for name in ALL_FILES:
+        with open(os.path.join(vectors_dir, *name.split("/")), "rb") as f:
             new[name] = json.loads(f.read())
 
     def run_copy(tmp):
@@ -482,8 +543,9 @@ def mutation_test(vectors_json, vectors_dir):
 
     bad = 0
     with tempfile.TemporaryDirectory() as tmp:
-        for name in FILES:
-            shutil.copy(os.path.join(vectors_dir, name), os.path.join(tmp, name))
+        os.makedirs(os.path.join(tmp, "large"))
+        for name in ALL_FILES:
+            shutil.copy(os.path.join(vectors_dir, *name.split("/")), os.path.join(tmp, *name.split("/")))
         code, out = run_copy(tmp)
         print("baseline (untouched copy): exit %d %s" % (code, "OK" if code == 0 else "UNEXPECTED"))
         if code != 0:
@@ -501,10 +563,10 @@ def mutation_test(vectors_json, vectors_dir):
                     print("  mutation did not change anything: %s" % desc)
                     bad += 1
                     continue
-            with open(os.path.join(tmp, fname), "w") as f:
+            with open(os.path.join(tmp, *fname.split("/")), "w") as f:
                 f.write(json.dumps(data, indent=4))
             code, out = run_copy(tmp)
-            shutil.copy(os.path.join(vectors_dir, fname), os.path.join(tmp, fname))
+            shutil.copy(os.path.join(vectors_dir, *fname.split("/")), os.path.join(tmp, *fname.split("/")))
             reason = next((ln.strip() for ln in out.splitlines()
                            if ln.startswith("  ") or ln.startswith("FAIL layout")), "")
             caught = code != 0
@@ -528,7 +590,7 @@ def mutation_test(vectors_json, vectors_dir):
         bad += not caught
         print("%-26s %-44s exit %d %s" % ("(input) vectors.json", "signature of verify[50], last nibble",
                                            r.returncode, "DETECTED" if caught else "MISSED"))
-        for fname in FILES:
+        for fname in ALL_FILES:
             c, n = per_file.get(fname, [0, 0])
             print("%-26s %d/%d mutations detected" % (fname, c, n))
     print("MUTATION TEST %s" % ("OK" if bad == 0 else "FAIL (%d missed)" % bad))
@@ -540,6 +602,10 @@ def main(argv):
     mode = run
     if args and args[0] == "--mutation-test":
         mode = mutation_test
+        args = args[1:]
+    elif args and args[0] == "--subset":
+        def mode(a, b):
+            return run(a, b, subset=True)
         args = args[1:]
     if len(args) not in (1, 2):
         print(__doc__.strip().split("\n\n")[1], file=sys.stderr)
