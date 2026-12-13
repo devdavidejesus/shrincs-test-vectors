@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The checks run by .github/workflows/vectors.yml. They can be run locally too.
+# The checks run by .github/workflows/vectors.yml and conformance.yml. They can be run locally too.
 #
 #   bash ci/check.sh self           this repository is consistent (about a minute)
 #   bash ci/check.sh full           regenerate every vector and run the large set (about half an hour)
@@ -7,10 +7,14 @@
 #                                   fingerprints and run its reference implementation on the vectors
 #   bash ci/check.sh bips DIR       DIR is a bitcoin/bips checkout of the SHRINCS pull request: run
 #                                   its reference implementation on the vectors
+#   bash ci/check.sh cxx DIR        DIR is a checkout of bitcoin-hashcover/bitcoin (src/crypto and
+#                                   src/compat are enough): build its C++ verifier with
+#                                   ximpl/cxx/verify_tsv.cpp and run it on every verification case
 #
 # Every check runs even after a failure. Exit status: 0 if every check passed,
 # 1 if any failed, 2 on a usage or setup error.
-# Set PYTHON to choose the interpreter (default python3).
+# Set PYTHON to choose the interpreter (default python3), and CXX the C++ compiler for cxx
+# (default clang++, else g++).
 
 set -u
 cd "$(dirname "$0")/.." || exit 2
@@ -36,6 +40,22 @@ reference() {
   echo "  sha256 $("$PY" -I -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$impl")"
   run "$PY" -I tests.py "$impl" -q
   run "$PY" -I tests.py "$impl" --large --verify-only -q
+}
+
+drive() {
+  # drive BINARY CASES.tsv OUT: every case must be reported OK, one line per case.
+  local want got_ok
+  want=$(wc -l < "$2" | tr -d ' ')
+  "$1" < "$2" > "$3" || { grep -v '^OK' "$3" | head -n 20; return 1; }
+  got_ok=$(grep -c '^OK' "$3")
+  echo "  $got_ok/$want OK"
+  [ "$got_ok" = "$want" ] && [ "$(wc -l < "$3" | tr -d ' ')" = "$want" ]
+}
+
+drive_expect_one_mismatch() {
+  # drive_expect_one_mismatch BINARY CASES.tsv OUT: the driver must fail with exactly one MISMATCH.
+  if "$1" < "$2" > "$3"; then echo "  the driver accepted a wrong expectation"; return 1; fi
+  [ "$(grep -c '^MISMATCH' "$3")" = 1 ] && echo "  the flipped case was reported as the only MISMATCH"
 }
 
 checkout_dir() {
@@ -89,8 +109,28 @@ case "$mode" in
     fi
     reference "${impls[0]}" "bitcoin/bips"
     ;;
+  cxx)
+    checkout_dir "${2:-}"
+    CXX=${CXX:-$(command -v clang++ || command -v g++ || echo c++)}
+    echo "compiler: $CXX ($("$CXX" --version 2>/dev/null | head -n 1))"
+    echo "  src/crypto/shrincs.cpp sha256 $("$PY" -I -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$dir/src/crypto/shrincs.cpp")"
+    tmp=$(mktemp -d) || exit 2
+    run "$PY" -I ximpl/flatten_verify.py "$tmp/cases.tsv" vectors/sign_verify_vectors.json vectors/large/sign_verify_vectors.json
+    flags=(-std=c++20 -Wall -Wextra -UNDEBUG -DDISABLE_OPTIMIZED_SHA256 "-I$dir/src")
+    srcs=(ximpl/cxx/verify_tsv.cpp "$dir/src/crypto/shrincs.cpp" "$dir/src/crypto/sha256.cpp")
+    run "$CXX" "${flags[@]}" -O2 "${srcs[@]}" -o "$tmp/verify"
+    run "$CXX" "${flags[@]}" -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined \
+      -fno-sanitize-recover=all "${srcs[@]}" -o "$tmp/verify_san"
+    for bin in verify verify_san; do
+      run drive "$tmp/$bin" "$tmp/cases.tsv" "$tmp/$bin.out"
+    done
+    # The driver itself must report a wrong expectation: flip the first case.
+    awk -F'\t' -v OFS='\t' 'NR == 1 { $6 = ($6 == "1") ? "0" : "1" } { print }' "$tmp/cases.tsv" > "$tmp/flipped.tsv"
+    run drive_expect_one_mismatch "$tmp/verify" "$tmp/flipped.tsv" "$tmp/flipped.out"
+    rm -rf "$tmp"
+    ;;
   *)
-    sed -n '2,13p' "$0" >&2
+    sed -n '2,17p' "$0" >&2
     exit 2
     ;;
 esac

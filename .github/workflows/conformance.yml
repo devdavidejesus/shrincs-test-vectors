@@ -1,0 +1,48 @@
+name: conformance
+
+# Other implementations of SHRINCS, run on the verification cases of the
+# vectors. A failure here means that an implementation and the vectors
+# disagree; the vectors themselves are checked by vectors.yml.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Every day, against the latest code of each implementation.
+    - cron: '53 9 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: conformance-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  cxx-hashcover:
+    name: C++ (bitcoin-hashcover p2mr-checkshrincs)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: bitcoin-hashcover/bitcoin
+          ref: p2mr-checkshrincs
+          path: hashcover
+          persist-credentials: false
+          sparse-checkout: |
+            src/crypto
+            src/compat
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      # The address sanitizer cannot start with the randomization this kernel uses by default.
+      - run: sudo sysctl -w vm.mmap_rnd_bits=28
+      - run: bash ci/check.sh cxx hashcover
+        env:
+          CXX: g++
