@@ -9,12 +9,13 @@
 #                                   its reference implementation on the vectors
 #   bash ci/check.sh cxx DIR        DIR is a checkout of bitcoin-hashcover/bitcoin (src/crypto and
 #                                   src/compat are enough): build its C++ verifier with
-#                                   ximpl/cxx/verify_tsv.cpp and run it on every verification case
+#                                   ximpl/cxx/verify_tsv.cpp and run it on every verification case,
+#                                   with the checks of its own tests on each valid one
 #
 # Every check runs even after a failure. Exit status: 0 if every check passed,
 # 1 if any failed, 2 on a usage or setup error.
 # Set PYTHON to choose the interpreter (default python3), and CXX the C++ compiler for cxx
-# (default clang++, else g++).
+# (default clang++, else g++, else c++).
 
 set -u
 cd "$(dirname "$0")/.." || exit 2
@@ -42,6 +43,7 @@ reference() {
   run "$PY" -I tests.py "$impl" --large --verify-only -q
 }
 
+# shellcheck disable=SC2329  # called through run
 drive() {
   # drive BINARY CASES.tsv OUT: every case must be reported OK, one line per case.
   local want got_ok
@@ -52,10 +54,19 @@ drive() {
   [ "$got_ok" = "$want" ] && [ "$(wc -l < "$3" | tr -d ' ')" = "$want" ]
 }
 
+# shellcheck disable=SC2329  # called through run
 drive_expect_one_mismatch() {
-  # drive_expect_one_mismatch BINARY CASES.tsv OUT: the driver must fail with exactly one MISMATCH.
+  # drive_expect_one_mismatch BINARY CASES.tsv OUT: the driver must fail with exactly one MISMATCH,
+  # for the first case.
+  local n
   if "$1" < "$2" > "$3"; then echo "  the driver accepted a wrong expectation"; return 1; fi
-  [ "$(grep -c '^MISMATCH' "$3")" = 1 ] && echo "  the flipped case was reported as the only MISMATCH"
+  n=$(grep -c '^MISMATCH' "$3")
+  if [ "$n" = 1 ] && [ "$(grep '^MISMATCH' "$3" | cut -f2)" = "$(head -n 1 "$2" | cut -f1)" ]; then
+    echo "  the flipped case was reported as the only MISMATCH"
+  else
+    echo "  expected one MISMATCH, for the flipped case; got $n"
+    return 1
+  fi
 }
 
 checkout_dir() {
@@ -84,6 +95,19 @@ case "$mode" in
     run "$PY" -I tools/isolation_check.py impl/shrincs_indep.py impl/vectors.json
     run "$PY" -I tools/reproduce_upstream_fp.py
     run "$PY" -I tools/reproduce_upstream_fp.py --branch
+    tmp=$(mktemp -d) || exit 2
+    run "$PY" -I ximpl/flatten_verify.py "$tmp/cases.tsv" vectors/sign_verify_vectors.json vectors/large/sign_verify_vectors.json
+    run "$PY" -I ximpl/flatten_verify.py --hashcover "$tmp/shrincs_vectors.json" vectors/sign_verify_vectors.json vectors/large/sign_verify_vectors.json
+    run "$PY" -I -c 'import json, sys
+rows = [l.rstrip("\n").split("\t") for l in open(sys.argv[1])]
+out = json.load(open(sys.argv[2]))
+assert len(rows) == len(out) > 0
+for r, o in zip(rows, out):
+    assert list(o) == ["pubkey", "msg", "ctx", "sig", "valid", "comment"], o
+    assert [o["pubkey"], o["msg"], o["ctx"], o["sig"]] == r[1:5] and o["valid"] is (r[5] == "1"), r[0]
+    assert o["comment"] == r[0] or o["comment"].startswith(r[0] + ": "), r[0]
+print(len(out), "cases in the Hashcover format match the TSV")' "$tmp/cases.tsv" "$tmp/shrincs_vectors.json"
+    rm -rf "$tmp"
     ;;
   full)
     jobs=$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)
@@ -111,6 +135,7 @@ case "$mode" in
     ;;
   cxx)
     checkout_dir "${2:-}"
+    [ -f "$dir/src/crypto/shrincs.cpp" ] || { echo "ci/check.sh: no src/crypto/shrincs.cpp in $dir" >&2; exit 2; }
     CXX=${CXX:-$(command -v clang++ || command -v g++ || echo c++)}
     echo "compiler: $CXX ($("$CXX" --version 2>/dev/null | head -n 1))"
     echo "  src/crypto/shrincs.cpp sha256 $("$PY" -I -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$dir/src/crypto/shrincs.cpp")"
@@ -130,7 +155,7 @@ case "$mode" in
     rm -rf "$tmp"
     ;;
   *)
-    sed -n '2,17p' "$0" >&2
+    sed -n '2,18p' "$0" >&2
     exit 2
     ;;
 esac

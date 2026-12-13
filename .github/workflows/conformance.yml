@@ -1,8 +1,9 @@
 name: conformance
 
 # Other implementations of SHRINCS, run on the verification cases of the
-# vectors. A failure here means that an implementation and the vectors
-# disagree; the vectors themselves are checked by vectors.yml.
+# vectors. A failure here means that an implementation disagrees with the
+# vectors, or that it could not be built or ran into a sanitizer error; the
+# vectors themselves are checked by vectors.yml.
 
 on:
   push:
@@ -41,7 +42,7 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'
-      # The address sanitizer cannot start with the randomization this kernel uses by default.
+      # The address sanitizer of GCC 13 can fail to start with 32 bits of mmap randomization; 28 is safe.
       - run: sudo sysctl -w vm.mmap_rnd_bits=28
       - run: bash ci/check.sh cxx hashcover
         env:
