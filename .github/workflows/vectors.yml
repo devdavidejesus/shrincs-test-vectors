@@ -1,0 +1,116 @@
+name: vectors
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Every day: the latest SHRINCS repository and the open BIP pull request.
+    - cron: '41 9 * * *'
+    # Every Sunday: the full regeneration as well.
+    - cron: '17 4 * * 0'
+  workflow_dispatch:
+    inputs:
+      preview_pr:
+        description: 'Open pull request of SHRINCS/shrincs-bip to preview (informational)'
+        required: false
+        default: '167'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vectors-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  self:
+    name: self (Python ${{ matrix.python }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.11', '3.12', '3.13', '3.14', '3.15']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - run: bash ci/check.sh self
+
+  upstream:
+    name: SHRINCS/shrincs-bip main
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: SHRINCS/shrincs-bip
+          ref: main
+          path: upstream
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - run: bash ci/check.sh upstream upstream
+
+  bips:
+    name: bitcoin/bips#2407
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: bitcoin/bips
+          ref: refs/pull/2407/head
+          path: bips
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - run: bash ci/check.sh bips bips
+
+  preview:
+    # A pull request that is not merged yet: a failure here is expected when
+    # it changes the vectors, and does not fail the workflow.
+    name: SHRINCS/shrincs-bip#${{ inputs.preview_pr || '167' }} (informational)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: SHRINCS/shrincs-bip
+          ref: refs/pull/${{ inputs.preview_pr || '167' }}/head
+          path: upstream
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - run: bash ci/check.sh upstream upstream
+
+  full:
+    if: github.event_name != 'schedule' || github.event.schedule == '17 4 * * 0'
+    name: full regeneration
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - run: bash ci/check.sh full
