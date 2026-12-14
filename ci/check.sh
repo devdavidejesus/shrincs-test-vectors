@@ -11,11 +11,17 @@
 #                                   src/compat are enough): build its C++ verifier with
 #                                   ximpl/cxx/verify_tsv.cpp and run it on every verification case,
 #                                   with the checks of its own tests on each valid one
+#   bash ci/check.sh c DIR          DIR is a checkout of 21Fruits/shrincs-c (src is enough): build
+#                                   its C verifier with ximpl/c/verify_tsv.c and run it on every
+#                                   verification case with a 48-byte key (the others are skipped;
+#                                   check.sh checks which), with the checks of the C++ driver
+#                                   that its interface allows on each valid one
 #
 # Every check runs even after a failure. Exit status: 0 if every check passed,
 # 1 if any failed, 2 on a usage or setup error.
-# Set PYTHON to choose the interpreter (default python3), and CXX the C++ compiler for cxx
-# (default clang++, else g++, else c++).
+# Set PYTHON to choose the interpreter (default python3), CXX the C++ compiler for cxx
+# (default clang++, else g++, else c++) and CC the C compiler for c (default clang, else
+# gcc, else cc).
 
 set -u
 cd "$(dirname "$0")/.." || exit 2
@@ -45,13 +51,22 @@ reference() {
 
 # shellcheck disable=SC2329  # called through run
 drive() {
-  # drive BINARY CASES.tsv OUT: every case must be reported OK, one line per case.
-  local want got_ok
+  # drive BINARY CASES.tsv OUT [SKIPS]: one line per case, every case reported OK except
+  # exactly SKIPS cases (default 0) reported SKIP.
+  local want got_ok got_skip skips=${4:-0}
   want=$(wc -l < "$2" | tr -d ' ')
-  "$1" < "$2" > "$3" || { grep -v '^OK' "$3" | head -n 20; return 1; }
+  "$1" < "$2" > "$3" || { grep -v '^OK' "$3" | grep -v '^SKIP' | head -n 20; return 1; }
   got_ok=$(grep -c '^OK' "$3")
-  echo "  $got_ok/$want OK"
-  [ "$got_ok" = "$want" ] && [ "$(wc -l < "$3" | tr -d ' ')" = "$want" ]
+  got_skip=$(grep -c '^SKIP' "$3")
+  if [ "$skips" = 0 ]; then echo "  $got_ok/$want OK"; else echo "  $got_ok/$want OK, $got_skip skipped"; fi
+  [ "$got_skip" = "$skips" ] && [ $((got_ok + got_skip)) = "$want" ] && [ "$(wc -l < "$3" | tr -d ' ')" = "$want" ]
+}
+
+# shellcheck disable=SC2329  # called through run
+same_skips() {
+  # same_skips OUT CASES.tsv: the skipped cases are exactly those whose key is not 48 bytes.
+  [ "$(grep '^SKIP' "$1" | cut -f2)" = "$(awk -F'\t' 'length($2) != 96 { print $1 }' "$2")" ] \
+    && echo "  the skipped cases are exactly those with a key of another length"
 }
 
 # shellcheck disable=SC2329  # called through run
@@ -154,8 +169,33 @@ print(len(out), "cases in the Hashcover format match the TSV")' "$tmp/cases.tsv"
     run drive_expect_one_mismatch "$tmp/verify" "$tmp/flipped.tsv" "$tmp/flipped.out"
     rm -rf "$tmp"
     ;;
+  c)
+    checkout_dir "${2:-}"
+    [ -f "$dir/src/shrincs.c" ] || { echo "ci/check.sh: no src/shrincs.c in $dir" >&2; exit 2; }
+    CC=${CC:-$(command -v clang || command -v gcc || echo cc)}
+    echo "compiler: $CC ($("$CC" --version 2>/dev/null | head -n 1))"
+    for f in src/shrincs.c src/shrincs.h src/sha256.c src/sha256.h; do
+      echo "  $f sha256 $("$PY" -I -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$dir/$f")"
+    done
+    tmp=$(mktemp -d) || exit 2
+    run "$PY" -I ximpl/flatten_verify.py "$tmp/cases.tsv" vectors/sign_verify_vectors.json vectors/large/sign_verify_vectors.json
+    # The interface takes 48-byte keys: the cases with a key of another length are skipped.
+    skips=$(awk -F'\t' 'length($2) != 96' "$tmp/cases.tsv" | wc -l | tr -d ' ')
+    flags=(-std=c99 -Wall -Wextra "-I$dir/src")
+    srcs=(ximpl/c/verify_tsv.c "$dir/src/shrincs.c" "$dir/src/sha256.c")
+    run "$CC" "${flags[@]}" -O2 "${srcs[@]}" -o "$tmp/verify"
+    run "$CC" "${flags[@]}" -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined \
+      -fno-sanitize-recover=all "${srcs[@]}" -o "$tmp/verify_san"
+    for bin in verify verify_san; do
+      run drive "$tmp/$bin" "$tmp/cases.tsv" "$tmp/$bin.out" "$skips"
+      run same_skips "$tmp/$bin.out" "$tmp/cases.tsv"
+    done
+    awk -F'\t' -v OFS='\t' 'NR == 1 { $6 = ($6 == "1") ? "0" : "1" } { print }' "$tmp/cases.tsv" > "$tmp/flipped.tsv"
+    run drive_expect_one_mismatch "$tmp/verify" "$tmp/flipped.tsv" "$tmp/flipped.out"
+    rm -rf "$tmp"
+    ;;
   *)
-    sed -n '2,18p' "$0" >&2
+    sed -n '2,24p' "$0" >&2
     exit 2
     ;;
 esac
