@@ -2,8 +2,8 @@ name: conformance
 
 # Other implementations of SHRINCS, run on the verification cases of the
 # vectors. A failure here means that an implementation disagrees with the
-# vectors, or that it could not be built or ran into a sanitizer error; the
-# vectors themselves are checked by vectors.yml.
+# vectors, or that it could not be built or ran into a sanitizer error or a
+# panic; the vectors themselves are checked by vectors.yml.
 
 on:
   push:
@@ -72,3 +72,23 @@ jobs:
       - run: bash ci/check.sh c shrincs-c
         env:
           CC: gcc
+
+  rust-yuvadm:
+    name: Rust (yuvadm/shrincs)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: yuvadm/shrincs
+          ref: main
+          path: shrincs-rs
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: bash ci/check.sh rust shrincs-rs

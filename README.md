@@ -6,7 +6,7 @@
 [![Python 3.11 to 3.15](https://img.shields.io/badge/python-3.11%E2%80%933.15-blue.svg)](.github/workflows/vectors.yml)
 [![Dependencies: none](https://img.shields.io/badge/dependencies-none-brightgreen.svg)](#reproducibility)
 
-Supplementary test vectors for the SHRINCS BIP proposal ([bitcoin/bips#2407](https://github.com/bitcoin/bips/pull/2407), version 0.2.0, commit `7bfbd44`): 689 deterministic cases, generated from the proposal text by a Python implementation written separately from the reference implementation. They are checked every day against the reference implementation and, for the verification cases, against the C++ verifier of [Hashcover](https://github.com/bitcoin-hashcover/bitcoin) and the C implementation [shrincs-c](https://github.com/21Fruits/shrincs-c) (see [Implementations checked](#implementations-checked)).
+Supplementary test vectors for the SHRINCS BIP proposal ([bitcoin/bips#2407](https://github.com/bitcoin/bips/pull/2407), version 0.2.0, commit `7bfbd44`): 689 deterministic cases, generated from the proposal text by a Python implementation written separately from the reference implementation. They are checked every day against the reference implementation and, for the verification cases, against the C++ verifier of [Hashcover](https://github.com/bitcoin-hashcover/bitcoin), the C implementation [shrincs-c](https://github.com/21Fruits/shrincs-c) and the Rust crate [shrincs](https://github.com/yuvadm/shrincs) (see [Implementations checked](#implementations-checked)).
 
 They are meant to support specification review, implementation testing and debugging, alongside the authors' own tests (see [Scope](#scope)).
 
@@ -18,6 +18,7 @@ They are meant to support specification review, implementation testing and debug
 | Reference implementation in the BIP | [bitcoin/bips#2407](https://github.com/bitcoin/bips/pull/2407), `bip-XXXX/impl/shrincs.py` | Main set; large set, verification only | `vectors.yml`, daily |
 | C++ verifier of Hashcover | [bitcoin-hashcover/bitcoin](https://github.com/bitcoin-hashcover/bitcoin), branch `p2mr-checkshrincs`, `src/crypto/shrincs.cpp` | Every verification case (492), built with and without sanitizers, with the checks of its own tests on each valid case | `conformance.yml`, daily |
 | C implementation shrincs-c | [21Fruits/shrincs-c](https://github.com/21Fruits/shrincs-c), `main`, `src/shrincs.c` | Every verification case with a 48-byte key (466 of 492), built with and without sanitizers, with the checks of the C++ driver that its interface allows on each valid case | `conformance.yml`, daily |
+| Rust crate shrincs | [yuvadm/shrincs](https://github.com/yuvadm/shrincs), `main`, `src/` | Every verification case (492), built in debug (with overflow checks) and release, with the checks of the C++ driver that its interface allows on each valid case | `conformance.yml`, daily |
 | The implementation of this repository | `impl/shrincs_indep.py` | Every check; the full regeneration of the vectors every week | `vectors.yml` |
 
 The workflows also run on every push to `main` and on every pull request. The `preview` job of `vectors.yml` runs an open SHRINCS pull request that would change the vectors ([SHRINCS/shrincs-bip#167](https://github.com/SHRINCS/shrincs-bip/pull/167)); it is informational and does not fail the workflow.
@@ -35,10 +36,11 @@ python3 -I ximpl/flatten_verify.py cases.tsv vectors/sign_verify_vectors.json ve
 # The same cases in the format of src/test/data/shrincs_vectors.json of Hashcover:
 python3 -I ximpl/flatten_verify.py --hashcover shrincs_vectors.json vectors/sign_verify_vectors.json vectors/large/sign_verify_vectors.json
 
-# The C++ and C checks of the conformance workflow, on a checkout of
-# bitcoin-hashcover/bitcoin or of 21Fruits/shrincs-c:
+# The C++, C and Rust checks of the conformance workflow, on a checkout of
+# bitcoin-hashcover/bitcoin, 21Fruits/shrincs-c or yuvadm/shrincs:
 bash ci/check.sh cxx path/to/bitcoin
 bash ci/check.sh c path/to/shrincs-c
+bash ci/check.sh rust path/to/shrincs
 ```
 
 The file written with `--hashcover` has the format of Hashcover's `src/test/data/shrincs_vectors.json` and can be used in its place by the tests of `src/test/shrincs_tests.cpp`. The C++ check applies to each valid case the checks that its `reference_vectors` and `signature_size` tests apply to each valid vector (signature size, changed signature bytes, key, message and context, shortened and extended signatures), reimplemented in `ximpl/cxx/verify_tsv.cpp`.
@@ -73,6 +75,7 @@ Every failure case whose name starts with `verify-bad-v2-` (345 cases) has a `co
 | `ximpl/flatten_verify.py` | Writes the verification cases as TSV, or in the format of Hashcover's vectors, for implementations in other languages |
 | `ximpl/cxx/verify_tsv.cpp` | Driver for a C++ verifier with the interface of Hashcover's `src/crypto/shrincs.h` |
 | `ximpl/c/verify_tsv.c` | Driver for a C verifier with the interface of shrincs-c's `src/shrincs.h` |
+| `ximpl/rust/main.rs` | Driver for a Rust verifier with the interface of the `shrincs` crate (`shrincs::verify`) |
 | `impl/shrincs_indep.py` | The Python implementation used to generate the vectors (unchanged since version 1) |
 | `impl/gen_vectors.py`, `impl/gen_vectors_v2.py` | Generate `impl/vectors.json` (all 689 cases in one file); the version 1 cases come first, built by unchanged code |
 | `convert.py` | Converts `impl/vectors.json` into the files in `vectors/` |
@@ -97,7 +100,7 @@ These results describe the tested implementations and inputs; they should not be
 
 ## Reproducibility
 
-Standard library only. The checks of `ci/check.sh self` run with Python 3.11 to 3.15 in the `vectors` workflow; the C++ and C checks need a C++20 and a C99 compiler with AddressSanitizer and UndefinedBehaviorSanitizer (`CXX=g++` and `CC=gcc` on Linux if clang lacks them).
+Standard library only. The checks of `ci/check.sh self` run with Python 3.11 to 3.15 in the `vectors` workflow; the C++ and C checks need a C++20 and a C99 compiler with AddressSanitizer and UndefinedBehaviorSanitizer (`CXX=g++` and `CC=gcc` on Linux if clang lacks them); the Rust check needs Cargo with Rust 1.85 or newer and downloads the dependencies of the crate.
 
 ```sh
 # Run an implementation against the main set (a few minutes):
@@ -152,8 +155,8 @@ The current vectors are version 2; the versions are listed in `CHANGELOG.md`. A 
 
 ## Limitations
 
-* All expected values come from one implementation. They have been checked against it, against a wrapper with the reference's calling conventions, against the upstream fingerprints of the valid vectors, against the reference implementation for the main set and the whole large set (depth-16 and depth-20 key generation, signing and verification), and, for the verification cases, against the C++ verifier of Hashcover and the C implementation shrincs-c.
-* The verification function of shrincs-c takes a key of exactly 48 bytes, so the 26 verification cases with a key of another length (empty, 47, 49 bytes) cannot be passed to it and are skipped by its driver; a caller of that interface must reject such keys itself. The driver also leaves out two checks of the C++ driver: the shortened key, for the same reason, and `SignatureSize(indicator)`, which has no counterpart in shrincs-c.
+* All expected values come from one implementation. They have been checked against it, against a wrapper with the reference's calling conventions, against the upstream fingerprints of the valid vectors, against the reference implementation for the main set and the whole large set (depth-16 and depth-20 key generation, signing and verification), and, for the verification cases, against the C++ verifier of Hashcover, the C implementation shrincs-c and the Rust crate shrincs.
+* The verification function of shrincs-c takes a key of exactly 48 bytes, so the 26 verification cases with a key of another length (empty, 47, 49 bytes) cannot be passed to it and are skipped by its driver; a caller of that interface must reject such keys itself. The driver also leaves out two checks of the C++ driver: the shortened key, for the same reason, and `SignatureSize(indicator)`, which has no counterpart in shrincs-c. The Rust driver runs every case and leaves out only `SignatureSize(indicator)`, which the crate does not expose.
 * The stateless cases cover only the SHRINCS parameter set; they are not a test of standard SLH-DSA parameter sets. Upstream work in progress compares the stateless component with SLH-DSA vectors (SHRINCS/shrincs-bip#156).
 * The upstream `signatures_invalid.csv` is not reproduced byte for byte, so its fingerprint (`9340b708...` at `eec73d1`) is not compared. The comparison in `MUTATIONS.md` uses an emulation of its categories.
 * The rejection stage in each `comment` follows the order of the checks in the specification's `shrincs_verify`. Another correct implementation may reject the same input at a different step; only the boolean result is normative.

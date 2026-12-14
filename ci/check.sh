@@ -16,12 +16,17 @@
 #                                   verification case with a 48-byte key (the others are skipped;
 #                                   check.sh checks which), with the checks of the C++ driver
 #                                   that its interface allows on each valid one
+#   bash ci/check.sh rust DIR       DIR is a checkout of yuvadm/shrincs: build its Rust verifier
+#                                   with ximpl/rust/main.rs, in debug (with overflow checks) and
+#                                   release, and run it on every verification case, with the
+#                                   checks of the C++ driver that its interface allows on each
+#                                   valid one
 #
 # Every check runs even after a failure. Exit status: 0 if every check passed,
 # 1 if any failed, 2 on a usage or setup error.
 # Set PYTHON to choose the interpreter (default python3), CXX the C++ compiler for cxx
-# (default clang++, else g++, else c++) and CC the C compiler for c (default clang, else
-# gcc, else cc).
+# (default clang++, else g++, else c++), CC the C compiler for c (default clang, else
+# gcc, else cc) and CARGO the Cargo for rust (default cargo).
 
 set -u
 cd "$(dirname "$0")/.." || exit 2
@@ -194,8 +199,35 @@ print(len(out), "cases in the Hashcover format match the TSV")' "$tmp/cases.tsv"
     run drive_expect_one_mismatch "$tmp/verify" "$tmp/flipped.tsv" "$tmp/flipped.out"
     rm -rf "$tmp"
     ;;
+  rust)
+    checkout_dir "${2:-}"
+    grep -q '^name = "shrincs"$' "$dir/Cargo.toml" 2>/dev/null \
+      || { echo "ci/check.sh: no Cargo.toml of the shrincs crate in $dir" >&2; exit 2; }
+    case "$dir" in *"'"*) echo "ci/check.sh: the path $dir contains a quote" >&2; exit 2;; esac
+    CARGO=${CARGO:-cargo}
+    echo "cargo: $("$CARGO" --version 2>/dev/null); rustc: $(rustc --version 2>/dev/null)"
+    echo "  shrincs crate $(grep -m 1 '^version = ' "$dir/Cargo.toml")"
+    for f in src/verify.rs src/stateful.rs src/stateless.rs; do
+      [ -f "$dir/$f" ] && echo "  $f sha256 $("$PY" -I -c 'import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],"rb").read()).hexdigest())' "$dir/$f")"
+    done
+    tmp=$(mktemp -d) || exit 2
+    run "$PY" -I ximpl/flatten_verify.py "$tmp/cases.tsv" vectors/sign_verify_vectors.json vectors/large/sign_verify_vectors.json
+    # A crate for the driver, with the dependency versions locked by the shrincs crate itself.
+    mkdir -p "$tmp/crate/src" && cp ximpl/rust/main.rs "$tmp/crate/src/main.rs" || exit 2
+    printf '%s\n' '[package]' 'name = "verify-tsv"' 'version = "0.0.0"' 'edition = "2021"' 'publish = false' \
+      '' '[dependencies]' "shrincs = { path = '$dir' }" '' '[workspace]' > "$tmp/crate/Cargo.toml"
+    [ -f "$dir/Cargo.lock" ] && cp "$dir/Cargo.lock" "$tmp/crate/Cargo.lock"
+    run "$CARGO" build --manifest-path "$tmp/crate/Cargo.toml" --target-dir "$tmp/target"
+    run "$CARGO" build --release --manifest-path "$tmp/crate/Cargo.toml" --target-dir "$tmp/target"
+    for profile in debug release; do
+      run drive "$tmp/target/$profile/verify-tsv" "$tmp/cases.tsv" "$tmp/$profile.out"
+    done
+    awk -F'\t' -v OFS='\t' 'NR == 1 { $6 = ($6 == "1") ? "0" : "1" } { print }' "$tmp/cases.tsv" > "$tmp/flipped.tsv"
+    run drive_expect_one_mismatch "$tmp/target/release/verify-tsv" "$tmp/flipped.tsv" "$tmp/flipped.out"
+    rm -rf "$tmp"
+    ;;
   *)
-    sed -n '2,24p' "$0" >&2
+    sed -n '2,29p' "$0" >&2
     exit 2
     ;;
 esac
