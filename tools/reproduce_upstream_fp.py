@@ -2,28 +2,36 @@
 """Regenerate the SHRINCS repository's committed test-vector CSVs with impl/shrincs_indep.py
 and print their SHA-256 fingerprints, to compare with vectors/*.csv.fp upstream.
 
-Usage:  python3 -I tools/reproduce_upstream_fp.py [--branch] [output_dir]
+Usage:  python3 -I tools/reproduce_upstream_fp.py [--rule64 | --branch] [output_dir]
 
-Inputs and CSV layout follow tools/gen_test_vectors.py of SHRINCS/shrincs-bip at
-commit 4a01ad5 (main, 2026-12-10), whose committed fingerprints are:
+Inputs and CSV layout follow tools/gen_test_vectors.py of SHRINCS/shrincs-bip (unchanged
+from 4a01ad5 to c0cccc6). The committed fingerprints on main at c0cccc6 (2026-12-15, BIP-363
+with the 32-bit FXMSS index of SHRINCS/shrincs-bip#167) are:
     vectors/keygen.csv.fp            bb95274a3fdcca72c7743fe0f4336827e62bab92f8a048320edacfc0548f672a
-    vectors/signatures_valid.csv.fp  d63891b6bbc7076b8e7b2b7e8c8e6a8ed346d45f1b2f77c2d37f49a9e21c364a
+    vectors/signatures_valid.csv.fp  7db1e21015b7bba6b8b70dc9e547038472ef9c86644086ffaf93d5c8154cd279
 
-With --branch, the inputs of the negative-test-vectors branch at eec73d1
-(2026-12-11), which adds three valid signatures (UXMSS depth 32, 40 and 64);
-its keygen.csv is unchanged and its signatures_valid.csv.fp is
-    7bb32efe92b6e2f54fceb21a0cba7c570c4c67b7891a3e15cd5473a3fdde179b
-(The branch also commits signatures_invalid.csv.fp, 9340b708...; that file is
-not regenerated here.)
+The two other modes run the implementation under the 64-bit FXMSS index used before
+BIP-363 (gen_vectors_v3.rule64) and compare with fingerprints committed under that rule:
+  --rule64  main from 4a01ad5 (2026-12-10) to e53fecc, before #167 was merged: keygen.csv unchanged,
+            signatures_valid.csv.fp d63891b6bbc7076b8e7b2b7e8c8e6a8ed346d45f1b2f77c2d37f49a9e21c364a
+  --branch  the negative-test-vectors branch at eec73d1 (2026-12-11), which adds three valid
+            signatures (UXMSS depth 32, 40 and 64); keygen.csv unchanged,
+            signatures_valid.csv.fp 7bb32efe92b6e2f54fceb21a0cba7c570c4c67b7891a3e15cd5473a3fdde179b
+            (the branch also commits signatures_invalid.csv.fp, 9340b708...; that file is
+            not regenerated here)
+Matching them shows that the 64-bit model used by ci/rules.py signs exactly as that rule did.
 """
-import csv, hashlib, importlib.util, io, os, sys
+import contextlib, csv, hashlib, importlib.util, io, os, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 spec = importlib.util.spec_from_file_location("shrincs_indep", os.path.join(HERE, "..", "impl", "shrincs_indep.py"))
 S = importlib.util.module_from_spec(spec); sys.modules["shrincs_indep"] = S; spec.loader.exec_module(S)
+sys.path.insert(0, os.path.join(HERE, "..", "impl"))
+import gen_vectors_v3 as V3   # noqa: E402  (uses the module loaded above)
 sha = lambda b: hashlib.sha256(b).digest()
 EXPECTED = {"keygen.csv": "bb95274a3fdcca72c7743fe0f4336827e62bab92f8a048320edacfc0548f672a",
-            "signatures_valid.csv": "d63891b6bbc7076b8e7b2b7e8c8e6a8ed346d45f1b2f77c2d37f49a9e21c364a"}
+            "signatures_valid.csv": "7db1e21015b7bba6b8b70dc9e547038472ef9c86644086ffaf93d5c8154cd279"}
+EXPECTED_RULE64 = dict(EXPECTED, **{"signatures_valid.csv": "d63891b6bbc7076b8e7b2b7e8c8e6a8ed346d45f1b2f77c2d37f49a9e21c364a"})
 
 KEYGEN = [(b"bxmss-5", True, 5), (b"bxmss-8", True, 8), (b"uxmss-5", False, 5),
           (b"uxmss-6", False, 6), (b"uxmss-8", False, 8), (b"uxmss-255", False, 255)]
@@ -79,21 +87,26 @@ def signatures_valid_csv(sign=SIGN):
 
 def main():
     args = sys.argv[1:]
-    branch = "--branch" in args
-    args = [a for a in args if a != "--branch"]
+    branch, rule64 = "--branch" in args, "--rule64" in args
+    args = [a for a in args if a not in ("--branch", "--rule64")]
+    if branch and rule64:
+        print("use --rule64 or --branch, not both", file=sys.stderr)
+        return 2
     out_dir = args[0] if args else None
-    expected = EXPECTED_BRANCH if branch else EXPECTED
-    print("inputs of %s" % ("negative-test-vectors @ eec73d1" if branch else "main @ 4a01ad5"))
+    expected = EXPECTED_BRANCH if branch else EXPECTED_RULE64 if rule64 else EXPECTED
+    print("inputs of %s" % ("negative-test-vectors @ eec73d1, 64-bit rule" if branch else
+                            "main @ 4a01ad5, 64-bit rule" if rule64 else "main @ c0cccc6 (BIP-363)"))
     ok = True
-    for name, data in (("keygen.csv", keygen_csv()),
-                       ("signatures_valid.csv", signatures_valid_csv(SIGN_BRANCH if branch else SIGN))):
-        got = hashlib.sha256(data).hexdigest()
+    with (V3.rule64() if branch or rule64 else contextlib.nullcontext()):
+        data = (("keygen.csv", keygen_csv()), ("signatures_valid.csv", signatures_valid_csv(SIGN_BRANCH if branch else SIGN)))
+    for name, d in data:
+        got = hashlib.sha256(d).hexdigest()
         same = got == expected[name]
         ok &= same
         print("%-22s %s  %s" % (name, got, "MATCH" if same else "MISMATCH (upstream %s)" % expected[name]))
         if out_dir:
             with open(os.path.join(out_dir, name), "wb") as f:
-                f.write(data)
+                f.write(d)
     return 0 if ok else 1
 
 

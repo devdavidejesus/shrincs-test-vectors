@@ -1,6 +1,7 @@
 """
-shrincs_indep.py -- an independent implementation of SHRINCS (BIP draft v0.2.0,
-bitcoin/bips#2407 @ 7bfbd44), written from the specification text only.
+shrincs_indep.py -- an independent implementation of SHRINCS (BIP-363, version 0.2.0,
+bitcoin/bips#2407 @ 0e04c85, with the 32-bit FXMSS index of 2026-12-15), written
+from the specification text only.
 
 Only the Python standard library is used.  Run with `python3 -I`.
 
@@ -54,8 +55,8 @@ N = 16                       # hash output length (FIPS-205 n)
 WOTS_C_CHAIN_BITS = 4
 WOTS_C_CHAIN_COUNT = 32
 FXMSS_HEIGHT = 255
-BXMSS_MAX_DEPTH = 64
-FXMSS_INDEX_BITS = 64
+BXMSS_MAX_DEPTH = 32
+FXMSS_INDEX_BITS = 32
 
 WOTS_TW_CHAIN_BITS = 4       # lg_w
 SPHX_LAYER_COUNT = 5         # d
@@ -79,7 +80,7 @@ def _derive():
     d["FXMSS_SIGNATURE_SIZE_MIN"] = 2 + d["WOTS_C_CHAINS_SIZE"] + 16
     d["FXMSS_SIGNATURE_SIZE_MAX"] = 2 + d["WOTS_C_CHAINS_SIZE"] + 16 * FXMSS_HEIGHT
     d["SHRINCS_SF_SIGNATURE_SIZE_MIN"] = 1 + 16 + 1 + d["FXMSS_SIGNATURE_SIZE_MIN"]
-    d["SHRINCS_SF_SIGNATURE_SIZE_MAX"] = 1 + 16 + 8 + d["FXMSS_SIGNATURE_SIZE_MAX"]
+    d["SHRINCS_SF_SIGNATURE_SIZE_MAX"] = 1 + 16 + ceildiv(FXMSS_INDEX_BITS, 8) + d["FXMSS_SIGNATURE_SIZE_MAX"]
 
     d["WOTS_TW_CHAIN_COUNT1"] = ceildiv(128, WOTS_TW_CHAIN_BITS)
     d["WOTS_TW_CHECKSUM_MAX"] = d["WOTS_TW_CHAIN_COUNT1"] * (2**WOTS_TW_CHAIN_BITS - 1)
@@ -103,11 +104,11 @@ def _derive():
     return d
 
 
-# Values transcribed by hand from the "Derived Constants" tables (lines 430-460).
+# Values transcribed by hand from the "Derived Constants" tables (bip-0363.md, lines 458-486).
 SPEC_TABLE_VALUES = {
     "WOTS_C_CHAINS_SIZE": 512, "WOTS_C_CONSTANT_SUM": 240,
     "FXMSS_SIGNATURE_SIZE_MIN": 530, "FXMSS_SIGNATURE_SIZE_MAX": 4594,
-    "SHRINCS_SF_SIGNATURE_SIZE_MIN": 548, "SHRINCS_SF_SIGNATURE_SIZE_MAX": 4619,
+    "SHRINCS_SF_SIGNATURE_SIZE_MIN": 548, "SHRINCS_SF_SIGNATURE_SIZE_MAX": 4615,
     "WOTS_TW_CHAIN_COUNT1": 32, "WOTS_TW_CHECKSUM_MAX": 480, "WOTS_TW_CHAIN_COUNT2": 3,
     "WOTS_TW_CHAIN_COUNT": 35, "WOTS_TW_CHAINS_SIZE": 560, "SPHX_XMSS_SIGNATURE_SIZE": 704,
     "HYPERTREE_SIGNATURE_SIZE": 3520, "FORS_DIGEST_SIZE": 17, "FORS_SIGNATURE_SIZE": 2240,
@@ -122,7 +123,7 @@ if _mismatch:
     raise AssertionError("derived constant mismatch (formula, table): %r" % _mismatch)
 # FIPS-205 Algorithm 1 form of len2, as an extra cross-check of the prose formula.
 assert (DERIVED["WOTS_TW_CHECKSUM_MAX"].bit_length() - 1) // WOTS_TW_CHAIN_BITS + 1 == DERIVED["WOTS_TW_CHAIN_COUNT2"]
-# Stated invariant (line 437): stateful max must stay below the stateless size.
+# Stated invariant (line 463): stateful max must stay below the stateless size.
 assert DERIVED["SHRINCS_SF_SIGNATURE_SIZE_MAX"] < DERIVED["SHRINCS_SL_SIGNATURE_SIZE"]
 
 globals().update(DERIVED)
@@ -721,7 +722,7 @@ def shrincs_pubkey_from_seckey(sk):
 
 
 def shrincs_seckey_matches_seed(sk):
-    """Import check required by the spec (lines 2961-2963): the key must equal
+    """Import check required by the spec (lines 2985-2987): the key must equal
     shrincs_keygen(sk_seed+sk_prf+pk_seed, sf_structure)."""
     if len(sk) != 82:
         return False
@@ -743,7 +744,7 @@ def shrincs_sf_leaf_select(sf_structure, state_ctr):
         if state_ctr == depth:
             return (0, FXMSS_HEIGHT - depth)
         return None
-    if depth >= FXMSS_INDEX_BITS or state_ctr < (1 << depth):
+    if state_ctr < (1 << depth):
         return (state_ctr, FXMSS_HEIGHT - depth)
     return None
 

@@ -5,16 +5,16 @@ on:
     branches: [main]
   pull_request:
   schedule:
-    # Every day: the latest SHRINCS repository and the open BIP pull request.
+    # Every day: the latest SHRINCS repository and the BIP-363 pull request.
     - cron: '41 9 * * *'
     # Every Sunday: the full regeneration as well.
     - cron: '17 4 * * 0'
   workflow_dispatch:
     inputs:
       preview_pr:
-        description: 'Open pull request of SHRINCS/shrincs-bip to preview (informational)'
+        description: 'Open pull request of SHRINCS/shrincs-bip to preview (informational; empty: none)'
         required: false
-        default: '167'
+        default: ''
 
 permissions:
   contents: read
@@ -36,6 +36,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0   # tools/version_diff.py compares with version 2 (df802df)
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python }}
@@ -61,7 +62,7 @@ jobs:
       - run: bash ci/check.sh upstream upstream
 
   bips:
-    name: bitcoin/bips#2407
+    name: bitcoin/bips#2407 (BIP-363)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -80,9 +81,10 @@ jobs:
       - run: bash ci/check.sh bips bips
 
   preview:
-    # A pull request that is not merged yet: a failure here is expected when
-    # it changes the vectors, and does not fail the workflow.
-    name: SHRINCS/shrincs-bip#${{ inputs.preview_pr || '167' }} (informational)
+    # Run by hand on a SHRINCS pull request that is not merged yet: a failure
+    # here is expected when it changes the vectors, and does not fail the workflow.
+    if: github.event_name == 'workflow_dispatch' && inputs.preview_pr != ''
+    name: SHRINCS/shrincs-bip pull request preview (informational)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     continue-on-error: true
@@ -93,7 +95,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: SHRINCS/shrincs-bip
-          ref: refs/pull/${{ inputs.preview_pr || '167' }}/head
+          ref: refs/pull/${{ inputs.preview_pr }}/head
           path: upstream
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0

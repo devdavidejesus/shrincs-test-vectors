@@ -475,7 +475,7 @@ def mutations(new):
         ("leaf_select_vectors.json", "group sf_structure", ["test_groups", 2, "sf_structure"], lambda v: "0009"),
         ("leaf_select_vectors.json", "state_ctr set to null", ["test_groups", 0, "valid_tests", 0, "state_ctr"],
          lambda v: None),
-        ("leaf_select_vectors.json", "64-bit expected index", ["test_groups", 7, "valid_tests", 1, "expected", 0],
+        ("leaf_select_vectors.json", "largest 32-bit expected index", ["test_groups", 7, "valid_tests", 1, "expected", 0],
          lambda v: v - 1),
         ("sign_verify_vectors.json", "valid signature, last nibble", svg(0, "valid_tests", 0) + ["expected"],
          flip_hex),

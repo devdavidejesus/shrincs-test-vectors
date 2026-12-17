@@ -67,7 +67,7 @@ import time
 
 # Specification constants used to read signatures and digests
 FXMSS_HEIGHT = 255
-FXMSS_INDEX_BITS = 64
+FXMSS_INDEX_BITS = 32
 SF_WOTS_C_GRIND = 22                 # ADRS type of H_grind (ADRS Types)
 WOTS_C_CONSTANT_SUM = 240
 FORS_DIGEST_SIZE = 17

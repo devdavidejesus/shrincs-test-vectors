@@ -11,6 +11,11 @@
 #                                   src/compat are enough): build its C++ verifier with
 #                                   ximpl/cxx/verify_tsv.cpp and run it on every verification case,
 #                                   with the checks of its own tests on each valid one
+#
+# For cxx, c and rust, ci/rules.py reads the output of the driver and names the FXMSS index
+# rule the verifier follows: BIP-363 (every case matches), or the 64-bit index used before
+# BIP-363 (exactly the cases where that rule gives the other result differ). Anything else
+# fails.
 #   bash ci/check.sh c DIR          DIR is a checkout of 21Fruits/shrincs-c (src is enough): build
 #                                   its C verifier with ximpl/c/verify_tsv.c and run it on every
 #                                   verification case with a 48-byte key (the others are skipped;
@@ -56,15 +61,16 @@ reference() {
 
 # shellcheck disable=SC2329  # called through run
 drive() {
-  # drive BINARY CASES.tsv OUT [SKIPS]: one line per case, every case reported OK except
-  # exactly SKIPS cases (default 0) reported SKIP.
+  # drive BINARY CASES.tsv OUT [SKIPS]: one line per case, exactly SKIPS cases (default 0)
+  # reported SKIP, and the other cases following one of the two FXMSS index rules
+  # (ci/rules.py). The driver exits non-zero when a case differs, so its status is not used.
   local want got_ok got_skip skips=${4:-0}
   want=$(wc -l < "$2" | tr -d ' ')
-  "$1" < "$2" > "$3" || { grep -v '^OK' "$3" | grep -v '^SKIP' | head -n 20; return 1; }
+  "$1" < "$2" > "$3"
   got_ok=$(grep -c '^OK' "$3")
   got_skip=$(grep -c '^SKIP' "$3")
   if [ "$skips" = 0 ]; then echo "  $got_ok/$want OK"; else echo "  $got_ok/$want OK, $got_skip skipped"; fi
-  [ "$got_skip" = "$skips" ] && [ $((got_ok + got_skip)) = "$want" ] && [ "$(wc -l < "$3" | tr -d ' ')" = "$want" ]
+  [ "$got_skip" = "$skips" ] && [ "$(wc -l < "$3" | tr -d ' ')" = "$want" ] && "$PY" -I ci/rules.py "$2" "$3"
 }
 
 # shellcheck disable=SC2329  # called through run
@@ -76,15 +82,19 @@ same_skips() {
 
 # shellcheck disable=SC2329  # called through run
 drive_expect_one_mismatch() {
-  # drive_expect_one_mismatch BINARY CASES.tsv OUT: the driver must fail with exactly one MISMATCH,
-  # for the first case.
-  local n
+  # drive_expect_one_mismatch BINARY CASES.tsv OUT BASE_OUT: with the expectation of the first case
+  # flipped, the driver must fail and report as MISMATCH exactly the cases of BASE_OUT (the run on
+  # the unflipped cases) plus the first case, which must not be among them.
+  local first want got
   if "$1" < "$2" > "$3"; then echo "  the driver accepted a wrong expectation"; return 1; fi
-  n=$(grep -c '^MISMATCH' "$3")
-  if [ "$n" = 1 ] && [ "$(grep '^MISMATCH' "$3" | cut -f2)" = "$(head -n 1 "$2" | cut -f1)" ]; then
-    echo "  the flipped case was reported as the only MISMATCH"
+  first=$(head -n 1 "$2" | cut -f1)
+  if grep '^MISMATCH' "$4" | cut -f2 | grep -qxF "$first"; then echo "  the first case already differs without the flip"; return 1; fi
+  want=$( (grep '^MISMATCH' "$4" | cut -f2; echo "$first") | sort)
+  got=$(grep '^MISMATCH' "$3" | cut -f2 | sort)
+  if [ "$got" = "$want" ]; then
+    echo "  the flipped case was reported as the only new MISMATCH"
   else
-    echo "  expected one MISMATCH, for the flipped case; got $n"
+    echo "  expected the MISMATCH cases of the unflipped run plus the flipped case; got $(echo "$got" | wc -l | tr -d ' ')"
     return 1
   fi
 }
@@ -100,6 +110,7 @@ checkout_dir() {
 }
 
 mode=${1:-}
+V2_COMMIT=df802df49f261b928db96a658fbc6cab290f488b   # version 2 of the vectors
 "$PY" -I -c 'import sys; print("Python", sys.version.split()[0])'
 
 case "$mode" in
@@ -114,7 +125,17 @@ case "$mode" in
     rm -rf "$tmp"
     run "$PY" -I tools/isolation_check.py impl/shrincs_indep.py impl/vectors.json
     run "$PY" -I tools/reproduce_upstream_fp.py
+    run "$PY" -I tools/reproduce_upstream_fp.py --rule64
     run "$PY" -I tools/reproduce_upstream_fp.py --branch
+    # Version 3 changes the cases of version 2 only where BIP-363 changed them (needs the git history).
+    tmp=$(mktemp -d) || exit 2
+    if git show "$V2_COMMIT:impl/vectors.json" > "$tmp/v2.json" 2>/dev/null; then
+      run "$PY" -I tools/version_diff.py "$tmp/v2.json" impl/vectors.json
+    else
+      echo; echo "+ tools/version_diff.py: the commit $V2_COMMIT of version 2 is not in this clone (git fetch --unshallow)"
+      failed+=("tools/version_diff.py (no git history)")
+    fi
+    rm -rf "$tmp"
     tmp=$(mktemp -d) || exit 2
     run "$PY" -I ximpl/flatten_verify.py "$tmp/cases.tsv" vectors/sign_verify_vectors.json vectors/large/sign_verify_vectors.json
     run "$PY" -I ximpl/flatten_verify.py --hashcover "$tmp/shrincs_vectors.json" vectors/sign_verify_vectors.json vectors/large/sign_verify_vectors.json
@@ -144,7 +165,7 @@ print(len(out), "cases in the Hashcover format match the TSV")' "$tmp/cases.tsv"
     ;;
   bips)
     checkout_dir "${2:-}"
-    # The BIP number is not assigned yet (bip-XXXX), so look for the one implementation.
+    # Look for the one implementation (bip-0363/impl/shrincs.py since the number was assigned).
     impls=()
     while IFS= read -r f; do impls+=("$f"); done < <(find "$dir" -maxdepth 3 -path '*/impl/shrincs.py' | sort)
     if [ "${#impls[@]}" -ne 1 ]; then
@@ -171,7 +192,7 @@ print(len(out), "cases in the Hashcover format match the TSV")' "$tmp/cases.tsv"
     done
     # The driver itself must report a wrong expectation: flip the first case.
     awk -F'\t' -v OFS='\t' 'NR == 1 { $6 = ($6 == "1") ? "0" : "1" } { print }' "$tmp/cases.tsv" > "$tmp/flipped.tsv"
-    run drive_expect_one_mismatch "$tmp/verify" "$tmp/flipped.tsv" "$tmp/flipped.out"
+    run drive_expect_one_mismatch "$tmp/verify" "$tmp/flipped.tsv" "$tmp/flipped.out" "$tmp/verify.out"
     rm -rf "$tmp"
     ;;
   c)
@@ -196,7 +217,7 @@ print(len(out), "cases in the Hashcover format match the TSV")' "$tmp/cases.tsv"
       run same_skips "$tmp/$bin.out" "$tmp/cases.tsv"
     done
     awk -F'\t' -v OFS='\t' 'NR == 1 { $6 = ($6 == "1") ? "0" : "1" } { print }' "$tmp/cases.tsv" > "$tmp/flipped.tsv"
-    run drive_expect_one_mismatch "$tmp/verify" "$tmp/flipped.tsv" "$tmp/flipped.out"
+    run drive_expect_one_mismatch "$tmp/verify" "$tmp/flipped.tsv" "$tmp/flipped.out" "$tmp/verify.out"
     rm -rf "$tmp"
     ;;
   rust)
@@ -223,11 +244,11 @@ print(len(out), "cases in the Hashcover format match the TSV")' "$tmp/cases.tsv"
       run drive "$tmp/target/$profile/verify-tsv" "$tmp/cases.tsv" "$tmp/$profile.out"
     done
     awk -F'\t' -v OFS='\t' 'NR == 1 { $6 = ($6 == "1") ? "0" : "1" } { print }' "$tmp/cases.tsv" > "$tmp/flipped.tsv"
-    run drive_expect_one_mismatch "$tmp/target/release/verify-tsv" "$tmp/flipped.tsv" "$tmp/flipped.out"
+    run drive_expect_one_mismatch "$tmp/target/release/verify-tsv" "$tmp/flipped.tsv" "$tmp/flipped.out" "$tmp/release.out"
     rm -rf "$tmp"
     ;;
   *)
-    sed -n '2,29p' "$0" >&2
+    sed -n '2,34p' "$0" >&2
     exit 2
     ;;
 esac

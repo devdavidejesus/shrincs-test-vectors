@@ -1,8 +1,11 @@
 name: conformance
 
 # Other implementations of SHRINCS, run on the verification cases of the
-# vectors. A failure here means that an implementation disagrees with the
-# vectors, or that it could not be built or ran into a sanitizer error or a
+# vectors. Each job names the FXMSS index rule the implementation follows
+# (ci/rules.py, also in the job summary): BIP-363 (32-bit index, every case
+# matches) or the 64-bit index used before BIP-363 (exactly the cases where
+# the two rules disagree differ). A failure means that an implementation follows
+# neither, or that it could not be built or ran into a sanitizer error or a
 # panic; the vectors themselves are checked by vectors.yml.
 
 on:

@@ -191,11 +191,23 @@
                 "4B22FFFD3BFA0EF177ED05473A6761EFEEC3801A7BE61530BDBD73F93D16E3CC1E00F57500CF49D132189157ED32758C532751EF5B9ABD6CD868E46695E42F75004050C84C01A6202EE6B2C2CD03BAE42F82",
                 "1E00F57500CF49D132189157ED32758C532751EF5B9ABD6CD868E46695E42F7550C84C01A6202EE6B2C2CD03BAE42F82"
             ]
+        },
+        {
+            "tc_id": 17,
+            "tc_name": "keygen-U33",
+            "comment": "Valid sf_structure 0021 (UXMSS depth 33)",
+            "seed_label": "seed/U33",
+            "seed": "ED72D616ED692B86BA2DB05664B64B3B59D0E8EEB0489D25704D188AC030F6671B5B47C5DB21118D9303DCF38FFC2E10",
+            "sf_structure": "0021",
+            "expected": [
+                "ED72D616ED692B86BA2DB05664B64B3B59D0E8EEB0489D25704D188AC030F6671B5B47C5DB21118D9303DCF38FFC2E1082826091831D8769378D46B8EA2830040021553586443ED6A5B9FF18EB67B924E91D",
+                "1B5B47C5DB21118D9303DCF38FFC2E1082826091831D8769378D46B8EA283004553586443ED6A5B9FF18EB67B924E91D"
+            ]
         }
     ],
     "error_tests": [
         {
-            "tc_id": 17,
+            "tc_id": 18,
             "tc_name": "keygen-err-shape2",
             "comment": "Invalid sf_structure 0205 (unknown shape 2)",
             "seed_label": "seed/bad/shape2",
@@ -206,7 +218,7 @@
             }
         },
         {
-            "tc_id": 18,
+            "tc_id": 19,
             "tc_name": "keygen-err-shape255",
             "comment": "Invalid sf_structure FF01 (unknown shape 255)",
             "seed_label": "seed/bad/shape255",
@@ -217,7 +229,7 @@
             }
         },
         {
-            "tc_id": 19,
+            "tc_id": 20,
             "tc_name": "keygen-err-U0",
             "comment": "Invalid sf_structure 0000 (UXMSS depth 0)",
             "seed_label": "seed/bad/U0",
@@ -228,7 +240,7 @@
             }
         },
         {
-            "tc_id": 20,
+            "tc_id": 21,
             "tc_name": "keygen-err-B0",
             "comment": "Invalid sf_structure 0100 (BXMSS depth 0)",
             "seed_label": "seed/bad/B0",
@@ -239,7 +251,7 @@
             }
         },
         {
-            "tc_id": 21,
+            "tc_id": 22,
             "tc_name": "keygen-err-B65",
             "comment": "Invalid sf_structure 0141 (BXMSS depth 65 > BXMSS_MAX_DEPTH)",
             "seed_label": "seed/bad/B65",
@@ -250,7 +262,7 @@
             }
         },
         {
-            "tc_id": 22,
+            "tc_id": 23,
             "tc_name": "keygen-err-B255",
             "comment": "Invalid sf_structure 01FF (BXMSS depth 255 > BXMSS_MAX_DEPTH)",
             "seed_label": "seed/bad/B255",
@@ -261,7 +273,7 @@
             }
         },
         {
-            "tc_id": 23,
+            "tc_id": 24,
             "tc_name": "keygen-err-shape3-d0",
             "comment": "Invalid sf_structure 0300 (unknown shape 3)",
             "seed_label": "seed/bad/shape3-d0",
@@ -272,7 +284,7 @@
             }
         },
         {
-            "tc_id": 24,
+            "tc_id": 25,
             "tc_name": "keygen-err-shape128",
             "comment": "Invalid sf_structure 8008 (unknown shape 128)",
             "seed_label": "seed/bad/shape128",
@@ -283,12 +295,23 @@
             }
         },
         {
-            "tc_id": 25,
+            "tc_id": 26,
             "tc_name": "keygen-err-B66",
             "comment": "Invalid sf_structure 0142 (BXMSS depth 66 > BXMSS_MAX_DEPTH)",
             "seed_label": "seed/bad/B66",
             "seed": "CFC00345E8552A3F1EFE90075296377B6256897337289167F5B89BF1AB4D684ADBCD3799D832733EFFCEF2B5466CCE49",
             "sf_structure": "0142",
+            "error": {
+                "type": "InvalidFxmssStructure"
+            }
+        },
+        {
+            "tc_id": 27,
+            "tc_name": "keygen-err-B33",
+            "comment": "Invalid sf_structure 0121 (BXMSS depth 33 > BXMSS_MAX_DEPTH)",
+            "seed_label": "seed/bad/B33",
+            "seed": "101C869796FD493A3780FC3CE0CECAC480DD072D50332C56F457BEAEE123ECD170A5DDC21FC18E567123A51BA3108A44",
+            "sf_structure": "0121",
             "error": {
                 "type": "InvalidFxmssStructure"
             }

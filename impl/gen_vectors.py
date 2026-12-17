@@ -3,9 +3,11 @@ gen_vectors.py -- deterministic SHRINCS test vectors from shrincs_indep.py.
 
 Usage:  python3 -I gen_vectors.py [output.json] [--jobs N]   (default: vectors.json here, N = 2)
 
-The version 1 cases are built first, by the code below, unchanged; the cases
-added in version 2 come from gen_vectors_v2.py and are appended after them in
-every section, so the version 1 arrays are an exact prefix of the output.
+The version 1 cases are built first, by the code below; the cases added in
+version 2 come from gen_vectors_v2.py and those added in version 3 from
+gen_vectors_v3.py, appended in that order in every section. Version 3 follows
+the 32-bit FXMSS index of BIP-363: the earlier cases that it changes are
+listed in CHANGELOG.md and checked by tools/version_diff.py.
 The large BXMSS keys (depth 16 and 20) are computed in N worker processes;
 the output does not depend on N.
 
@@ -32,6 +34,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import shrincs_indep as S      # noqa: E402
 import gen_vectors_v2 as V2    # noqa: E402
+import gen_vectors_v3 as V3    # noqa: E402
 
 P = b"SHRINCS-indep-vectors/v1/"
 
@@ -150,7 +153,7 @@ def main():
     V = {
         "meta": {
             "scheme": "SHRINCS",
-            "spec": "bitcoin/bips#2407 @ 7bfbd44, BIP SHRINCS version 0.2.0",
+            "spec": "BIP-363 (SHRINCS) version 0.2.0, bitcoin/bips#2407 @ 0e04c85 (32-bit FXMSS index)",
             "generator": "shrincs_indep.py (independent implementation from the spec text)",
             "derivation": ("seed48(label) = SHA256(P||label||00) || SHA256(P||label||01)[:16]; "
                            "bytes_n(label) = first n bytes of SHA256(P||label||00)||SHA256(P||label||01)||...; "
@@ -185,8 +188,8 @@ def main():
     for st, ctr in [((0, 1), 0), ((0, 1), 1), ((0, 1), 2), ((0, 255), 0), ((0, 255), 100),
                     ((0, 255), 254), ((0, 255), 255), ((0, 255), 256), ((0, 8), 8), ((0, 8), 9),
                     ((1, 1), 1), ((1, 1), 2), ((1, 10), 1023), ((1, 10), 1024),
-                    ((1, 20), 2**20 - 1), ((1, 20), 2**20), ((1, 63), 2**63 - 1), ((1, 63), 2**63),
-                    ((1, 64), 0), ((1, 64), 2**64 - 1), ((1, 5), None), ((0, 5), None)]:
+                    ((1, 20), 2**20 - 1), ((1, 20), 2**20), ((1, 31), 2**31 - 1), ((1, 31), 2**31),
+                    ((1, 32), 0), ((1, 32), 2**32 - 1), ((1, 5), None), ((0, 5), None)]:
         r = S.shrincs_sf_leaf_select(bytes(st), ctr)
         V["leaf_select"].append({"sf_structure": hx(bytes(st)), "state_ctr": ctr,
                                  "result": None if r is None else list(r)})
@@ -318,8 +321,8 @@ def main():
 
     # synthetic custom-shape positives (verifier is shape-agnostic)
     seed = seed48("synthetic")
-    for i, (li, lh) in enumerate([(2**32, 255 - 33), (2**64 - 1, 255 - 64), (2**63 + 1, 255 - 70),
-                                  (2**64 - 1, 0), (0, 0), (5, 255 - 3)]):
+    for i, (li, lh) in enumerate([(2**32 - 1, 255 - 33), (2**32 - 1, 255 - 64), (2**31 + 1, 255 - 70),
+                                  (2**32 - 1, 0), (0, 0), (5, 255 - 3)]):
         depth = 255 - lh
         path = [bytes_n("synthetic/path/%d/%d" % (i, j), 16) for j in range(depth)]
         pk_, sg = S.synthetic_stateful(seed, 2, 7, li, lh, path, b"synthetic", b"ctx")
@@ -370,6 +373,10 @@ def main():
     # ---------------- version 2 cases ----------------
     info = V2.add_v2(V, keys, MSGS, CTXS, leaf_intermediates, sl_intermediates, tm, nproc, reuse)
 
+    # ---------------- version 3 cases ----------------
+    info3 = V3.add_v3(V, keys, MSGS, CTXS, leaf_intermediates, sl_intermediates, tm)
+    info["isolation"] = V2.isolate(V)
+
     # ---------------- self-check every vector ----------------
     for v in V["verify"]:
         args = (bytes.fromhex(v["message"]), bytes.fromhex(v["signature"]),
@@ -394,6 +401,7 @@ def main():
         print("  %-52s %8.1fs" % (kk, v))
     print("rejection stages of the version 2 invalid cases:", dict(sorted(info["stage_count"].items())))
     print("cases isolating each stage (only that check rejects them):", info["isolation"])
+    print("version 3 cases:", info3["summary"])
     if info["skipped"]:
         print("skipped as duplicates of earlier cases:", ", ".join(info["skipped"]))
     print("elapsed %.1fs" % (time.perf_counter() - t0))

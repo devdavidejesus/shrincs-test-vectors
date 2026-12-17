@@ -5,7 +5,12 @@ Usage:
     python3 -I tools/upstream_emulation.py build OUT.json
     python3 -I tools/upstream_emulation.py IMPL.py SET.json [--fail-fast] [-q]
 
-`build` writes, with impl/shrincs_indep.py:
+This emulation belongs to version 2 of the vectors: that branch still follows
+the 64-bit FXMSS index used before BIP-363, so `build` runs under that rule
+(gen_vectors_v3.rule64), and the second form needs an implementation of the
+64-bit rule (impl/shrincs_indep.py at df802df, for example).
+
+`build` writes, with impl/shrincs_indep.py under the 64-bit rule:
   * the rows of keygen.csv and signatures_valid.csv of the upstream
     negative-test-vectors branch at eec73d1 (the same inputs as
     tools/reproduce_upstream_fp.py --branch, whose fingerprints match);
@@ -37,10 +42,16 @@ def load(path, name):
 
 
 def build(out_path):
+    U = load(os.path.join(HERE, "reproduce_upstream_fp.py"), "upstream_inputs")   # loads shrincs_indep first
     sys.path.insert(0, os.path.join(ROOT, "impl"))
     import shrincs_indep as S
     import gen_vectors_v2 as G
-    U = load(os.path.join(HERE, "reproduce_upstream_fp.py"), "upstream_inputs")
+    assert S is U.S
+    with U.V3.rule64():
+        return _build(out_path, S, G, U)
+
+
+def _build(out_path, S, G, U):
     out = {"keygen": [], "valid": [], "invalid": []}
     for seed, balanced, depth in U.KEYGEN:
         st = bytes([1 if balanced else 0, depth])

@@ -2,7 +2,50 @@
 
 Each version keeps every case of the previous one unchanged, unless the specification changes them.
 
-## Changes since version 2
+## Version 3 (2026-12-17)
+
+Follows BIP-363 (SHRINCS, [bitcoin/bips#2407](https://github.com/bitcoin/bips/pull/2407) at `0e04c85`, [SHRINCS/shrincs-bip](https://github.com/SHRINCS/shrincs-bip) main at `c0cccc6`). On 2026-12-15, [SHRINCS/shrincs-bip#167](https://github.com/SHRINCS/shrincs-bip/pull/167) cut `FXMSS_INDEX_BITS` and `BXMSS_MAX_DEPTH` from 64 to 32. The leaf index of a stateful signature at a leaf deeper than 32 now takes 4 bytes instead of up to 8, `SHRINCS_SF_SIGNATURE_SIZE_MAX` is 4615 instead of 4619, and BXMSS trees deeper than 32 are invalid (with them goes the rule that, on a BXMSS tree of depth 64, every counter selects a leaf). The version header of the BIP is still 0.2.0.
+
+743 cases (706 checks in the main set, 37 in the large set, which is unchanged).
+
+| Kind of case | Version 2 | Version 3 |
+|---|---|---|
+| Key generation, valid structures | 18 | 19 |
+| Key generation, invalid structures | 9 | 10 |
+| Leaf selection | 42 | 51 |
+| Stateful signatures | 63 | 68 |
+| Stateless signatures | 35 | 35 |
+| Stateless fallback (counter past the last leaf) | 7 | 8 |
+| Signing errors | 13 | 13 |
+| Verification failures | 381 | 412 |
+| Verification successes outside signing cases (custom tree shapes) | 6 | 6 |
+| Primitives | 10 | 10 |
+
+Changed, as the specification requires (`tools/version_diff.py` checks that nothing else changed):
+
+* The 9 stateful signatures with a leaf deeper than 32 (`sign-U64-ctr62`, `-ctr63`, `-ctr64`, `sign-U255-ctr62`, `-ctr63`, `-ctr64`, `-ctr128`, `-ctr254`, `-ctr255`), their `verify-ok-` cases, the `verify-bad-v2-U64-ctr63-` and `verify-bad-v2-U255-ctr254-` cases except the two `-sig-empty` ones (52 of 54), and `verify-ok-synthetic-4`: only the leaf index field, now 4 bytes.
+* `verify-ok-synthetic-0` to `-3`: the leaf indices `2**32`, `2**64 - 1`, `2**63 + 1` and `2**64 - 1` can no longer be written; they are now `2**32 - 1`, `2**32 - 1`, `2**31 + 1` and `2**32 - 1`, at the same leaf heights.
+* `verify-bad-synthetic-index-range-d63` (index `2**63`) is replaced by `verify-bad-synthetic-index-range-d31` (index `2**31`): depth 31 is now the deepest leaf with an index range check.
+* The leaf selections on BXMSS depth 63 and 64, no longer valid structures, are replaced in place by BXMSS depth 31 and 32: `2**31 - 1` and `2**31` on depth 31, `0` and `2**32 - 1` on depth 32 (version 1 part); `2**32` on depth 32, which selects no leaf, and `2**30` on depth 31 (version 2 part).
+
+Added:
+
+* The key U33, and the key generation error for BXMSS depth 33.
+* Leaf selection on UXMSS depth 32, 33 and 255 around the new width, and `2**31` on BXMSS depth 32.
+* Stateful signatures at leaf depths 31, 32 and 33 (`sign-U255-ctr30`, `-ctr31`, `-ctr32`), at depth 33 on U33 (`sign-U33-ctr32`, `-ctr33`) and the stateless fallback of U33 (`sign-U33-ctr34`).
+* 31 `verify-bad-v3-` cases: the stateful failure cases of version 2 on the leaves of depth 31 and 33, and 4 `index-width-64bit` cases, valid signatures at leaves of depth 33, 64 and 255 with the leaf index written in the width of the 64-bit rule (a verifier that still follows that rule accepts them; the generator checks this).
+
+Tools:
+
+* `ci/rules.py`: the conformance jobs name the FXMSS index rule each implementation follows. BIP-363 passes with every case matching; the 64-bit rule used before BIP-363 passes only if exactly the 21 cases where the two rules disagree differ. Anything else fails.
+* `tools/reproduce_upstream_fp.py` checks the fingerprints of SHRINCS main at `c0cccc6`; `--rule64` and `--branch` regenerate, under the 64-bit rule, the fingerprints committed under that rule (main from `4a01ad5` to `e53fecc`, the last commit before SHRINCS/shrincs-bip#167 was merged, and the `negative-test-vectors` branch at `eec73d1`).
+* `tools/version_diff.py` compares version 3 with version 2, and `ci/check.sh self` runs it, so the `self` job of `vectors.yml` fetches the whole history.
+* `tools/upstream_emulation.py build` runs under the 64-bit rule, as the upstream branch it emulates still does. The comparison with it in `MUTATIONS.md` belongs to version 2.
+* The `preview` job of `vectors.yml` runs only when started by hand, on a given pull request; SHRINCS/shrincs-bip#167 is merged.
+
+`MUTATIONS.md` still reports the mutation testing of version 2.
+
+## Changes between version 2 and version 3
 
 The vector files are unchanged.
 

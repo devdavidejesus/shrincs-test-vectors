@@ -11,6 +11,8 @@ What is added (see the README and vectors/test_vectors_summary.md):
     depth 16 and 20, keygen and stateful signatures at the first, a middle and
     the last leaf);
   * more stateful signatures (every leaf of U3 and B3, leaf depths 63/64/65);
+    (version 3 changed the index width of the leaves deeper than 32 and moved
+    the boundary cases from 64 to 32, see CHANGELOG.md)
   * 28 stateless signatures over every combination of message length
     (0, 1, 32, 1000 bytes) and context length (0, 1, 255 bytes), with opt_rand
     None, equal to pk_seed, and fixed random bytes, on 12 key structures;
@@ -426,7 +428,7 @@ def stateful_cases(fx, regrind_ok=True):
             "one node bytes_n('v2/extra-node/%s', 16) appended" % fx.id
     else:
         nlh, auth2, how = lh + 1, A["auth"][:-16], "last authentication node removed"
-    if regrind_ok and S._leaf_index_width(255 - nlh) == A["w"] and li < 2**min(255 - nlh, 64):
+    if regrind_ok and S._leaf_index_width(255 - nlh) == A["w"] and li < 2**min(255 - nlh, S.FXMSS_INDEX_BITS):
         c2 = regrind(nlh, li)
         add("indicator-depth-regrind", sf_assemble(nlh, R, li, c2, A["chains"], auth2),
             "indicator byte %d replaced by %d, %s so the length matches, and the counter replaced by %d, "
@@ -477,11 +479,11 @@ def stateful_cases(fx, regrind_ok=True):
         % (i, pos[i], idx[i], j, pos[j], idx[j]), {"sf-root"})
     # invalid FXMSS node index
     w = A["w"]
-    if depth < 64 and 2**depth < 256**w:
+    if depth < S.FXMSS_INDEX_BITS and 2**depth < 256**w:
         add("index-out-of-range", sf_assemble(lh, R, 2**depth, ctr, A["chains"], A["auth"]),
             "leaf index %d replaced by 2**%d, the smallest out-of-range index" % (li, depth),
             {"sf-index-range"})
-    other = li + 1 if (li + 1 < 2**min(depth, 64) and li + 1 < 256**w) else li - 1
+    other = li + 1 if (li + 1 < 2**min(depth, S.FXMSS_INDEX_BITS) and li + 1 < 256**w) else li - 1
     add("index-other", sf_assemble(lh, R, other, ctr, A["chains"], A["auth"]),
         "leaf index %d replaced by %d (in range)" % (li, other), HEADER_STAGES)
     if regrind_ok:
@@ -689,7 +691,7 @@ def add_v2(V, keys, MSGS, CTXS, leaf_intermediates, sl_intermediates, tm, nproc=
     for st, ctr in [((0, 3), 3), ((0, 3), 4), ((1, 3), 7), ((1, 3), 8), ((0, 64), 62), ((0, 64), 63),
                     ((0, 64), 64), ((0, 64), 65), ((0, 255), 63), ((0, 255), 64),
                     ((1, 16), 0), ((1, 16), 2**15), ((1, 16), 2**16 - 1), ((1, 16), 2**16),
-                    ((1, 20), 0), ((1, 20), 2**19), ((1, 64), 2**63), ((1, 63), 2**62),
+                    ((1, 20), 0), ((1, 20), 2**19), ((1, 32), 2**32), ((1, 31), 2**30),
                     ((1, 2), 4), ((0, 2), 3)]:
         r = S.shrincs_sf_leaf_select(bytes(st), ctr)
         V["leaf_select"].append({"sf_structure": hx(bytes(st)), "state_ctr": ctr,
@@ -788,7 +790,7 @@ def add_v2(V, keys, MSGS, CTXS, leaf_intermediates, sl_intermediates, tm, nproc=
     SF_FIXTURES = [  # (base, the signature whose R is swapped in)
         ("sign-U8-ctr0", "sign-U8-ctr7"),            # UXMSS, leaf depth 1, 1-byte index
         ("sign-U3-ctr3", "sign-U3-ctr0"),            # UXMSS, last leaf (index 0 at the bottom)
-        ("sign-U64-ctr63", "sign-U64-ctr62"),        # UXMSS, leaf depth 64, 8-byte index, no range check
+        ("sign-U64-ctr63", "sign-U64-ctr62"),        # UXMSS, leaf depth 64, 4-byte index, no range check
         ("sign-U255-ctr254", "sign-U255-ctr128"),    # UXMSS, leaf depth 255
         ("sign-B3-ctr5", "sign-B3-ctr2"),            # BXMSS depth 3
         ("sign-B5-ctr17", "sign-B5-ctr0"),           # BXMSS depth 5
@@ -850,10 +852,10 @@ def add_v2(V, keys, MSGS, CTXS, leaf_intermediates, sl_intermediates, tm, nproc=
 
     # cryptographically consistent stateful signatures at an out-of-range leaf
     # index (custom-shape trees, as the version 1 synthetic case): only the
-    # index range check rejects them; depth 20 (3-byte index) and depth 63 (the
-    # deepest leaf that still has a range check, 8-byte index)
+    # index range check rejects them; depth 20 (3-byte index) and depth 31 (the
+    # deepest leaf that still has a range check, 4-byte index)
     syn_seed = seed48("synthetic")
-    for depth, li in ((20, 2**20), (63, 2**63)):
+    for depth, li in ((20, 2**20), (31, 2**31)):
         lh = S.FXMSS_HEIGHT - depth
         path = [bytes_n("v2/synthetic/badpath/%d/%d" % (depth, j), 16) for j in range(depth)]
         pk_, sg = S.synthetic_stateful(syn_seed, 2, 7, li, lh, path, b"synthetic", b"ctx")
@@ -866,7 +868,18 @@ def add_v2(V, keys, MSGS, CTXS, leaf_intermediates, sl_intermediates, tm, nproc=
                                        % (depth, depth, S._leaf_index_width(depth), depth)})
         stage_count[st] = stage_count.get(st, 0) + 1
 
-    # ---------------- isolation: which check alone rejects each case ----------------
+    timings["version 2 cases, total"] = time.perf_counter() - t_all
+    return {"timings": timings, "stage_count": stage_count, "skipped": skipped}
+
+
+ISOLATION_NOTE_PREFIXES = ("verify-bad-v2-", "verify-bad-v3-")
+
+
+def isolate(V):
+    """Which check alone rejects each failure case: run after every version's
+    cases are in V. The cases of version 2 and later that isolate their check
+    get a note at the end of their comment."""
+    meta = V["meta"]
     assert bounds_implied_by_exact_length()
     large_ids = {"verify-ok-" + c["id"][5:] for c in V["sign"] if c.get("key", "")[7:] in meta["large_keys"]}
     isolation = {st: [] for st in STAGES}
@@ -882,7 +895,7 @@ def add_v2(V, keys, MSGS, CTXS, leaf_intermediates, sl_intermediates, tm, nproc=
             continue
         if lenient_verify(*args, skip=st):
             isolation[st].append(v["id"])
-            if v["id"].startswith("verify-bad-v2-"):
+            if v["id"].startswith(ISOLATION_NOTE_PREFIXES):
                 v["comment"] += "; isolated: it verifies if this check alone is removed"
     for st in STAGES:
         if st in NOT_ISOLABLE:
@@ -892,6 +905,4 @@ def add_v2(V, keys, MSGS, CTXS, leaf_intermediates, sl_intermediates, tm, nproc=
             assert main_iso, "no case of the main set isolates the stage " + st
     meta["v2_isolation"] = {"lenient_forms": LENIENT, "not_isolable": NOT_ISOLABLE,
                             "isolating_cases": {k: v for k, v in isolation.items() if k not in NOT_ISOLABLE}}
-    timings["version 2 cases, total"] = time.perf_counter() - t_all
-    return {"timings": timings, "stage_count": stage_count, "skipped": skipped,
-            "isolation": {k: len(v) for k, v in isolation.items()}}
+    return {k: len(v) for k, v in isolation.items()}
