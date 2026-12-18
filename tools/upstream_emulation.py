@@ -12,11 +12,12 @@ the 64-bit FXMSS index used before BIP-363, so `build` runs under that rule
 
 `build` writes, with impl/shrincs_indep.py under the 64-bit rule:
   * the rows of keygen.csv and signatures_valid.csv of the upstream
-    negative-test-vectors branch at eec73d1 (the same inputs as
-    tools/reproduce_upstream_fp.py --branch, whose fingerprints match);
+    negative-test-vectors branch at eec73d1 (the same inputs as the eec73d1
+    part of tools/reproduce_upstream_fp.py --rule64, whose fingerprints match);
   * invalid signatures rebuilt by category on the same 9 base signatures, with
     the builders of impl/gen_vectors_v2.py. Bit positions and padding bytes
-    differ from the upstream signatures_invalid.csv, which is not reproduced.
+    differ from the upstream signatures_invalid.csv (since version 3.1,
+    tools/reproduce_upstream_fp.py --rule64 reproduces that file itself).
 The second form runs an implementation against such a file, with the command
 line and exit statuses of tests.py (0 pass, 1 a check failed, 3 load error),
 so that it can serve as `tools/mutate.py run --runner`.
@@ -58,7 +59,7 @@ def _build(out_path, S, G, U):
         d = hashlib.sha256(seed + b"1").digest() + hashlib.sha256(seed + b"2").digest()
         sk, pk = S.shrincs_keygen(d[:48], st)
         out["keygen"].append({"seed": d[:48].hex(), "st": st.hex(), "sk": sk.hex(), "pk": pk.hex()})
-    for n, (sk, ctr) in enumerate(U.SIGN_BRANCH):
+    for n, (_, _, sk, ctr, _) in enumerate(U.SIGN_EEC73D1):
         sig = S.shrincs_sign(b"hello", b"", sk, ctr, None)
         pk = S.shrincs_pubkey_from_seckey(sk)
         out["valid"].append({"sk": sk.hex(), "pk": pk.hex(), "ctr": ctr, "sig": sig.hex()})

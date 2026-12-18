@@ -20,8 +20,16 @@ bytes instead of 4619. The output passes in two cases:
 
 Anything else fails. SKIP lines (the C driver skips keys that are not 48 bytes
 long) are left out of both sets. The rule found is printed, and added to the
-GitHub step summary when GITHUB_STEP_SUMMARY is set. Exit status 0 if the output
-follows one of the two rules, 1 otherwise, 2 on a usage error.
+GitHub step summary, with the names of CASES.tsv and DRIVER_OUTPUT, when
+GITHUB_STEP_SUMMARY is set.
+Exit status 0 if the output follows one of the two rules, 1 otherwise, 2 on a
+usage error.
+
+On the verification cases of this repository (cases.tsv in ci/check.sh) the two
+rules disagree on 21 cases; on the upstream vectors (upstream.tsv: the valid,
+invalid and verify-only CSVs of tools/reproduce_upstream_fp.py --branch and
+--pr170) on 4, the valid signatures at leaf depths 39, 63, 65 and 255, which the
+64-bit rule rejects. No upstream invalid signature is accepted by that rule.
 """
 import os
 import sys
@@ -93,7 +101,8 @@ def main(argv):
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a", encoding="utf-8") as f:
-            f.write("Rule followed: %s%s\n\n" % (rule, "" if n == 0 else " (%d cases differ, as that rule predicts)" % n))
+            f.write("Rule followed on %s (%s): %s%s\n\n" % (os.path.basename(argv[1]), os.path.basename(argv[2]), rule,
+                    "" if n == 0 else " (%d cases differ, as that rule predicts)" % n))
     return 0
 
 

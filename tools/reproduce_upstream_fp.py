@@ -1,27 +1,55 @@
 #!/usr/bin/env python3
-"""Regenerate the SHRINCS repository's committed test-vector CSVs with impl/shrincs_indep.py
-and print their SHA-256 fingerprints, to compare with vectors/*.csv.fp upstream.
+"""Regenerate the CSV test vectors that SHRINCS/shrincs-bip commits as fingerprints,
+with impl/shrincs_indep.py, and compare their SHA-256 with the committed values.
 
-Usage:  python3 -I tools/reproduce_upstream_fp.py [--rule64 | --branch] [output_dir]
+Usage:  python3 -I tools/reproduce_upstream_fp.py [--branch | --pr170 | --rule64] [OUTPUT_DIR]
 
-Inputs and CSV layout follow tools/gen_test_vectors.py of SHRINCS/shrincs-bip (unchanged
-from 4a01ad5 to c0cccc6). The committed fingerprints on main at c0cccc6 (2026-12-15, BIP-363
-with the 32-bit FXMSS index of SHRINCS/shrincs-bip#167) are:
-    vectors/keygen.csv.fp            bb95274a3fdcca72c7743fe0f4336827e62bab92f8a048320edacfc0548f672a
-    vectors/signatures_valid.csv.fp  7db1e21015b7bba6b8b70dc9e547038472ef9c86644086ffaf93d5c8154cd279
+The SHRINCS repository commits only vectors/<name>.csv.fp, the SHA-256 of each CSV
+written by its tools/gen_test_vectors.py. The inputs and CSV layout here follow
+that generator (read as text, never run); the expected fingerprints are the
+committed ones. With OUTPUT_DIR, the CSV files are written there.
 
-The two other modes run the implementation under the 64-bit FXMSS index used before
-BIP-363 (gen_vectors_v3.rule64) and compare with fingerprints committed under that rule:
-  --rule64  main from 4a01ad5 (2026-12-10) to e53fecc, before #167 was merged: keygen.csv unchanged,
-            signatures_valid.csv.fp d63891b6bbc7076b8e7b2b7e8c8e6a8ed346d45f1b2f77c2d37f49a9e21c364a
-  --branch  the negative-test-vectors branch at eec73d1 (2026-12-11), which adds three valid
-            signatures (UXMSS depth 32, 40 and 64); keygen.csv unchanged,
-            signatures_valid.csv.fp 7bb32efe92b6e2f54fceb21a0cba7c570c4c67b7891a3e15cd5473a3fdde179b
-            (the branch also commits signatures_invalid.csv.fp, 9340b708...; that file is
-            not regenerated here)
-Matching them shows that the 64-bit model used by ci/rules.py signs exactly as that rule did.
+  (default)  main from c0cccc6 (2026-12-15, BIP-363 with the 32-bit FXMSS index of
+             SHRINCS/shrincs-bip#167) to e31cdfe (2026-12-18), unchanged:
+               keygen.csv.fp             bb95274a3fdcca72c7743fe0f4336827e62bab92f8a048320edacfc0548f672a
+               signatures_valid.csv.fp   7db1e21015b7bba6b8b70dc9e547038472ef9c86644086ffaf93d5c8154cd279
+  --branch   the negative-test-vectors branch at 1b72f16 (SHRINCS/shrincs-bip#144,
+             rebased on 2026-12-18 on the 32-bit main at cd5a7f9): 12 valid signatures
+             (the 6 of main, UXMSS depth 32, 40 and 64, a 7-byte context, two stateless
+             ones with opt_rand, one of them with a long message) and 180 invalid ones
+             built from them; keygen.csv is the same as on main:
+               keygen.csv.fp             bb95274a3fdcca72c7743fe0f4336827e62bab92f8a048320edacfc0548f672a
+               signatures_valid.csv.fp   89f3ba1fff8e30bcb008b0718bfd2f2581f3c490b8a9c0d6f8f93b31efbc8827
+               signatures_invalid.csv.fp 818629456fb8b4baa25eb069baaa14a024486ed633032264eb1b57f9ed4fd80c
+  --pr170    SHRINCS/shrincs-bip#170 at 1ad8847 (2026-12-12, not in main): one stateful
+             signature made with the second WOTS+C counter that reaches the constant
+             sum, which a verifier must accept and the signer does not produce:
+               signatures_verify_only.csv.fp 07d15cacba8027614480834cdcb33b35bf1dab4124a42ba5fb4da4cf3b258e97
+  --rule64   under the 64-bit FXMSS index used before BIP-363 (gen_vectors_v3.rule64),
+             the fingerprints committed under that rule:
+               main from 4a01ad5 (2026-12-10) to e53fecc, the last commit before #167
+               was merged: keygen.csv.fp as above,
+               signatures_valid.csv.fp   d63891b6bbc7076b8e7b2b7e8c8e6a8ed346d45f1b2f77c2d37f49a9e21c364a
+               negative-test-vectors at eec73d1 (2026-12-11; the branch was rewritten
+               since and no branch of the remote holds that commit), which added UXMSS
+               depth 32, 40 and 64, and 140 invalid signatures built on the 9 valid ones
+               in the same categories as at 1b72f16 (written to OUTPUT_DIR/eec73d1/):
+               signatures_valid.csv.fp   7bb32efe92b6e2f54fceb21a0cba7c570c4c67b7891a3e15cd5473a3fdde179b
+               signatures_invalid.csv.fp 9340b708a3a6e8b9eacd75416ea1ae9b19f0512b7176f31d8ed0af439b0f6a06
+             Matching them shows that the 64-bit model used by ci/rules.py signs exactly
+             as that rule did.
+
+Three categories of the invalid signatures of --branch (21 signatures) are
+signed by monkey-patched code upstream; the same changes are made here to
+impl/shrincs_indep.py: the chain iterator goes one step further (clamped to the
+last chain index), WOTS+C grinding takes the first counter whose indexes do NOT
+reach the constant sum, and the hypertree signs each layer's root as recomputed
+from the signature below it (FIPS 205 ht_sign; shrincs_indep.hypertree_sign uses
+the root of the tree and checks that both agree, which the over-iterated chains
+would trip).
+The exit status is 0 if every fingerprint matches, 1 otherwise, 2 on a usage error.
 """
-import contextlib, csv, hashlib, importlib.util, io, os, sys
+import collections, contextlib, csv, hashlib, importlib.util, io, os, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 spec = importlib.util.spec_from_file_location("shrincs_indep", os.path.join(HERE, "..", "impl", "shrincs_indep.py"))
@@ -29,9 +57,6 @@ S = importlib.util.module_from_spec(spec); sys.modules["shrincs_indep"] = S; spe
 sys.path.insert(0, os.path.join(HERE, "..", "impl"))
 import gen_vectors_v3 as V3   # noqa: E402  (uses the module loaded above)
 sha = lambda b: hashlib.sha256(b).digest()
-EXPECTED = {"keygen.csv": "bb95274a3fdcca72c7743fe0f4336827e62bab92f8a048320edacfc0548f672a",
-            "signatures_valid.csv": "7db1e21015b7bba6b8b70dc9e547038472ef9c86644086ffaf93d5c8154cd279"}
-EXPECTED_RULE64 = dict(EXPECTED, **{"signatures_valid.csv": "d63891b6bbc7076b8e7b2b7e8c8e6a8ed346d45f1b2f77c2d37f49a9e21c364a"})
 
 KEYGEN = [(b"bxmss-5", True, 5), (b"bxmss-8", True, 8), (b"uxmss-5", False, 5),
           (b"uxmss-6", False, 6), (b"uxmss-8", False, 8), (b"uxmss-255", False, 255)]
@@ -44,7 +69,6 @@ SK_B5 = bytes.fromhex("659f1db58b8e2d879fc3915ba778c93b62262cbc144bf4707d0705780
 SK_U255 = bytes.fromhex("da5224d25101b32ec768fe5d206ec439c1fd6eedad5b4f07ead77a8a36b1158b"
                         "18c9d2e2458f0582e6c6b00c8730d32e4f1e1570c8dba6513f40863fb1182bd0"
                         "00ff3f9abe47a311611b9c19528571e21f23")
-SIGN = [(SK_U6, 0), (SK_U6, 2), (SK_B5, 22), (SK_U6, None), (SK_U255, 64), (SK_U255, 254)]
 SK_U32 = bytes.fromhex("849f3f161d4492431accc55c6995c4a78ea6f0af01653da4121c330c7ec89543"
                        "50cc83a3f94c1e06d1922f7c1996bf5114dabe85ae3da81d17155287a1c2fcbe"
                        "00206d93d9b1632dd13f8c7192bb8a18d596")
@@ -54,61 +78,296 @@ SK_U40 = bytes.fromhex("27c470e262300e8f3f88e4b33bf3b82ff92984497cdb286c85c3107a
 SK_U64 = bytes.fromhex("0b01ada39bf4d6d322fb8159223a54c1969732cf7b0fe111e163401dfd3a8273"
                        "bd3f0d7282ea1c003115b57b430cdfe9c917df70edaa0dfe211fce230f48236f"
                        "0040066d76ceae7231b4bc3417776170d265")
-SIGN_BRANCH = SIGN[:4] + [(SK_U32, 30), (SK_U40, 38), (SK_U64, 62)] + SIGN[4:]
-EXPECTED_BRANCH = dict(EXPECTED, **{"signatures_valid.csv": "7bb32efe92b6e2f54fceb21a0cba7c570c4c67b7891a3e15cd5473a3fdde179b"})
+SK_U8 = bytes.fromhex("3edbbe89d5b82d9d2f89bdcdf480aab8a8de3d78576b7c58e652e26211ab0fbd"
+                      "2080979af8391a86a5ddcd3b9701474b0f1c1fdeba71a47d117eb9d6331af294"
+                      "000898115f44cc415dd6729a5c628b9ba208")
+SK_U8_SL = bytes.fromhex("e4daa18d4d3d8f7cfe6104fe5aabb2693ac6fb705fa74d891ea82c91363aa8a6"
+                         "84c511b51848a5d57d3114a2aa8c84b6ef6fb9bb2f0fdbb52d01a406deed9c2a"
+                         "0008760f261e1f8153883e04df63f7e5e0b8")
+OPT_RAND = bytes.fromhex("dbb99b54a5145b965c91d4ef4f9dd411")
+# Two adjacent literals upstream, joined without a space ("interfere" "with").
+LONG_MSG = (b"hello this is a very long message and i hope it does not interfere"
+            b"with the way message hashing works in SHRINCS or anything")
+
+Sign = collections.namedtuple("Sign", "message ctx seckey state_ctr opt_rand")
+
+
+def hello(sk, ctr):
+    return Sign(b"hello", b"", sk, ctr, None)
+
+
+# SIGNATURES_VALID_TEST_VEC_INPUTS of the upstream generator, in its order.
+SIGN_MAIN = [hello(SK_U6, 0), hello(SK_U6, 2), hello(SK_B5, 22), hello(SK_U6, None),
+             hello(SK_U255, 64), hello(SK_U255, 254)]
+SIGN_EEC73D1 = SIGN_MAIN[:4] + [hello(SK_U32, 30), hello(SK_U40, 38), hello(SK_U64, 62)] + SIGN_MAIN[4:]
+SIGN_1B72F16 = SIGN_EEC73D1 + [Sign(b"hello", b"bitcoin", SK_U8, 0, None),
+                               Sign(b"hello", b"", SK_U8_SL, None, OPT_RAND),
+                               Sign(LONG_MSG, b"", SK_U8_SL, None, OPT_RAND)]
+
+KEYGEN_FP = "bb95274a3fdcca72c7743fe0f4336827e62bab92f8a048320edacfc0548f672a"
+EXPECTED = {"keygen.csv": KEYGEN_FP,
+            "signatures_valid.csv": "7db1e21015b7bba6b8b70dc9e547038472ef9c86644086ffaf93d5c8154cd279"}
+EXPECTED_BRANCH = {"keygen.csv": KEYGEN_FP,
+                   "signatures_valid.csv": "89f3ba1fff8e30bcb008b0718bfd2f2581f3c490b8a9c0d6f8f93b31efbc8827",
+                   "signatures_invalid.csv": "818629456fb8b4baa25eb069baaa14a024486ed633032264eb1b57f9ed4fd80c"}
+EXPECTED_PR170 = {"signatures_verify_only.csv": "07d15cacba8027614480834cdcb33b35bf1dab4124a42ba5fb4da4cf3b258e97"}
+EXPECTED_RULE64 = {"keygen.csv": KEYGEN_FP,
+                   "signatures_valid.csv": "d63891b6bbc7076b8e7b2b7e8c8e6a8ed346d45f1b2f77c2d37f49a9e21c364a"}
+EXPECTED_EEC73D1 = {"signatures_valid.csv": "7bb32efe92b6e2f54fceb21a0cba7c570c4c67b7891a3e15cd5473a3fdde179b",
+                    "signatures_invalid.csv": "9340b708a3a6e8b9eacd75416ea1ae9b19f0512b7176f31d8ed0af439b0f6a06"}
+
+
+def flip_bit(data, i):
+    m = bytearray(data)
+    m[i // 8] ^= 0x80 >> (i % 8)
+    return bytes(m)
+
+
+def write_csv(header, rows):
+    out = io.StringIO(newline="")
+    w = csv.writer(out)
+    w.writerow(header)
+    w.writerows(rows)
+    return out.getvalue().encode("utf-8")
+
+
+def h(b):
+    return "" if b is None else b.hex()
 
 
 def keygen_csv():
-    out = io.StringIO(newline="")
-    w = csv.writer(out)
-    w.writerow(["seed", "structure", "seckey", "pubkey"])
+    rows = []
     for seed, balanced, depth in KEYGEN:
         structure = bytes([1 if balanced else 0, depth])
         derived = sha(seed + b"1") + sha(seed + b"2")
         r = S.shrincs_keygen(derived[:48], structure)
         assert not isinstance(r, S.Err), r
         sk, pk = r
-        w.writerow([derived[:48].hex(), structure.hex(), sk.hex(), pk.hex()])
-    return out.getvalue().encode("utf-8")
+        rows.append([derived[:48].hex(), structure.hex(), sk.hex(), pk.hex()])
+    return write_csv(["seed", "structure", "seckey", "pubkey"], rows)
 
 
-def signatures_valid_csv(sign=SIGN):
-    out = io.StringIO(newline="")
-    w = csv.writer(out)
-    w.writerow(["seckey", "pubkey", "message", "ctx", "opt_rand", "state_ctr", "signature"])
-    for sk, ctr in sign:
-        sig = S.shrincs_sign(b"hello", b"", sk, ctr, None)
-        assert not isinstance(sig, S.Err), sig
-        pk = S.shrincs_pubkey_from_seckey(sk)
-        assert S.shrincs_verify(b"hello", sig, b"", pk)
-        w.writerow([sk.hex(), pk.hex(), b"hello".hex(), "", "", "" if ctr is None else ctr, sig.hex()])
-    return out.getvalue().encode("utf-8")
+def sign(inp):
+    sig = S.shrincs_sign(inp.message, inp.ctx, inp.seckey, inp.state_ctr, inp.opt_rand)
+    assert not isinstance(sig, S.Err), sig
+    # the component used must be the one requested (upstream checks the same)
+    assert (sig[0] == S.FXMSS_HEIGHT) == (inp.state_ctr is None)
+    return sig
 
 
-def main():
-    args = sys.argv[1:]
-    branch, rule64 = "--branch" in args, "--rule64" in args
-    args = [a for a in args if a not in ("--branch", "--rule64")]
-    if branch and rule64:
-        print("use --rule64 or --branch, not both", file=sys.stderr)
+def signatures_valid_csv(inputs=SIGN_MAIN):
+    rows = []
+    for inp in inputs:
+        sig = sign(inp)
+        pk = S.shrincs_pubkey_from_seckey(inp.seckey)
+        assert S.shrincs_verify(inp.message, sig, inp.ctx, pk)
+        rows.append([inp.seckey.hex(), pk.hex(), inp.message.hex(), inp.ctx.hex(), h(inp.opt_rand),
+                     "" if inp.state_ctr is None else inp.state_ctr, sig.hex()])
+    return write_csv(["seckey", "pubkey", "message", "ctx", "opt_rand", "state_ctr", "signature"], rows)
+
+
+# ---- the monkey-patches of the upstream generator, on impl/shrincs_indep.py ----
+
+@contextlib.contextmanager
+def patched(obj, name, value):
+    saved = getattr(obj, name)
+    setattr(obj, name, value)
+    try:
+        yield
+    finally:
+        setattr(obj, name, saved)
+
+
+_CHAIN = S._Hasher.chain
+assert S.W_C == S.W_TW     # one chain function serves WOTS+C and WOTS-TW here
+
+
+def over_incremented_chain(self, node, start, stop, prefix18):
+    """Upstream wots_c_chain_iter / wots_tw_chain_iter patched to min(stop + 1, last index).
+    Key generation and verification run the chains to the last index, which the clamp
+    leaves unchanged; only the chains of the signature go one step further."""
+    return _CHAIN(self, node, start, min(stop + 1, S.W_C), prefix18)
+
+
+def grind_first_non_constant_sum(hs, digest, nh, ni):
+    """Upstream grind_to_first_non_constant_sum: the first counter whose indexes do
+    NOT sum to WOTS_C_CONSTANT_SUM."""
+    for ctr in range(2**16):
+        hashed = hs.H_grind(S.adrs(nh, ni, S.SF_WOTS_C_GRIND), digest, ctr)
+        idx = S.base_2b(hashed, S.WOTS_C_CHAIN_BITS, S.WOTS_C_CHAIN_COUNT)
+        if sum(idx) != S.WOTS_C_CONSTANT_SUM:
+            return ctr, idx
+    return S.WotsCGrindExhausted()
+
+
+def grind_second_valid_counter(hs, digest, nh, ni):
+    """grind_to_second_valid_counter of SHRINCS/shrincs-bip#170: the second counter
+    whose indexes reach the constant sum."""
+    first = True
+    for ctr in range(2**16):
+        idx = S.wots_c_map_digest(hs, digest, nh, ni, ctr)
+        if idx is not None:
+            if not first:
+                return ctr, idx
+            first = False
+    return S.WotsCGrindExhausted()
+
+
+def hypertree_sign_fips205(hs, message, sk_seed, tree_index, leaf_index):
+    """The upstream hypertree_sign (FIPS 205 ht_sign): each layer signs the root
+    recomputed from the signature of the layer below."""
+    out = []
+    for layer in range(S.SPHX_LAYER_COUNT):
+        levels = S.xmss_tree_levels(hs, sk_seed, layer, tree_index)
+        auth = b"".join(levels[j][(leaf_index >> j) ^ 1] for j in range(S.SPHX_XMSS_HEIGHT))
+        layer_sig = S.wots_tw_sign(hs, message, sk_seed, layer, tree_index, leaf_index) + auth
+        message = S.xmss_pubkey_from_sig(hs, leaf_index, layer_sig, message, layer, tree_index)
+        out.append(layer_sig)
+        leaf_index = tree_index & (2**S.SPHX_XMSS_HEIGHT - 1)
+        tree_index >>= S.SPHX_XMSS_HEIGHT
+    return b"".join(out)
+
+
+def invalid_vectors(inp):
+    """The negative vectors that generate_signatures_invalid_test_vectors builds on one
+    valid input: (comment, pubkey, message, ctx, signature)."""
+    sig = sign(inp)
+    pk = S.shrincs_pubkey_from_seckey(inp.seckey)
+    msg, ctx = inp.message, inp.ctx
+    path = "stateless" if inp.state_ctr is None else "stateful"
+
+    def resign(**kw):
+        with contextlib.ExitStack() as stack:
+            for obj, name, value in kw.get("patches", ()):
+                stack.enter_context(patched(obj, name, value))
+            return sign(inp._replace(ctx=kw.get("ctx", ctx)))
+
+    def changed(pos, x):
+        m = bytearray(sig)
+        m[pos] ^= x
+        return bytes(m)
+
+    v = [("Bit flipped in the message (%s)" % path, pk, flip_bit(msg, 8 * len(msg) // 2), ctx, sig),
+         ("Bit flipped in the sl_root portion of the pubkey (%s)" % path, flip_bit(pk, 8 * 16 + 3), msg, ctx, sig),
+         ("Bit flipped in the sf_root portion of the pubkey (%s)" % path, flip_bit(pk, 8 * 32 + 3), msg, ctx, sig),
+         ("Empty pubkey (%s)" % path, b"", msg, ctx, sig),
+         ("Bit flipped in the randomizer (%s)" % path, pk, msg, ctx, changed(1, 0x80)),
+         ("Bit flipped in the signature body (%s)" % path, pk, msg, ctx, changed(-1, 0x80)),
+         ("Zero byte appended to the signature (%s)" % path, pk, msg, ctx, sig + b"\x00"),
+         ("16 random bytes appended to the signature (%s)" % path, pk, msg, ctx,
+          sig + sha(msg + b"trailing-random-bytes")[:16]),
+         ("Empty signature (%s)" % path, pk, msg, ctx, b""),
+         ("Context string mismatch: signature made under an empty context (%s)" % path,
+          pk, msg, b"other-context", resign(ctx=b"")),
+         ("Context string mismatch: signature made under a non-empty context (%s)" % path,
+          pk, msg, b"", resign(ctx=b"other-context"))]
+    if inp.state_ctr is not None:
+        depth = S.FXMSS_HEIGHT - sig[0]
+        w = S.ceildiv(min(depth, S.FXMSS_INDEX_BITS), 8)
+        off = 17 + w
+        counter = bytearray(sig)
+        counter[off:off + 2] = ((S.from_bytes(sig[off:off + 2]) + 1) & 0xFFFF).to_bytes(2, "big")
+        if depth < S.FXMSS_INDEX_BITS and depth % 8 != 0:
+            index = 2**depth
+        else:
+            index = S.from_bytes(sig[17:17 + w]) + 1
+            assert index < 256**w
+        node = sig[:17] + index.to_bytes(w, "big") + sig[17 + w:]
+        v += [("Incorrect indicator byte (stateful)", pk, msg, ctx, changed(0, 0x02)),
+              ("Incorrect WOTS+C counter: no longer maps to the index set of the signed chains (stateful)",
+               pk, msg, ctx, bytes(counter)),
+              ("Invalid WOTS+C signature: correct target sum, chains not incremented correctly (stateful)",
+               pk, msg, ctx, resign(patches=[(S._Hasher, "chain", over_incremented_chain)])),
+              ("Invalid WOTS+C constant sum: chains match the index set of the carried counter,"
+               " which does not sum to the target (stateful)",
+               pk, msg, ctx, resign(patches=[(S, "wots_c_grind", grind_first_non_constant_sum)])),
+              ("Invalid FXMSS node index (stateful)", pk, msg, ctx, node)]
+    else:
+        v.append(("Invalid WOTS-TW signature: correct checksum, chains not incremented correctly (stateless)",
+                  pk, msg, ctx, resign(patches=[(S._Hasher, "chain", over_incremented_chain),
+                                                (S, "hypertree_sign", hypertree_sign_fips205)])))
+    return v
+
+
+def signatures_invalid_csv(inputs=SIGN_1B72F16):
+    rows = []
+    for inp in inputs:
+        for comment, pk, msg, ctx, sig in invalid_vectors(inp):
+            assert not S.shrincs_verify(msg, sig, ctx, pk), comment
+            rows.append([comment, pk.hex(), msg.hex(), ctx.hex(), h(inp.opt_rand),
+                         "" if inp.state_ctr is None else inp.state_ctr, sig.hex()])
+    return write_csv(["comment", "pubkey", "message", "ctx", "opt_rand", "state_ctr", "signature"], rows)
+
+
+def signatures_verify_only_csv():
+    inp = SIGN_MAIN[0]
+    with patched(S, "wots_c_grind", grind_second_valid_counter):
+        sig = sign(inp)
+    pk = S.shrincs_pubkey_from_seckey(inp.seckey)
+    assert S.shrincs_verify(inp.message, sig, inp.ctx, pk)
+    assert sig != sign(inp)
+    return write_csv(["comment", "pubkey", "message", "ctx", "signature"],
+                     [["Second valid WOTS+C grinding counter (stateful)", pk.hex(), inp.message.hex(),
+                       inp.ctx.hex(), sig.hex()]])
+
+
+# (label, 64-bit rule, output subdirectory, {file: (generator, expected SHA-256)})
+STATES = {
+    "main": ("main @ c0cccc6..e31cdfe (BIP-363)", False, "",
+             {"keygen.csv": (keygen_csv, EXPECTED["keygen.csv"]),
+              "signatures_valid.csv": (lambda: signatures_valid_csv(SIGN_MAIN), EXPECTED["signatures_valid.csv"])}),
+    "branch": ("negative-test-vectors @ 1b72f16, SHRINCS/shrincs-bip#144 (BIP-363)", False, "",
+               {"keygen.csv": (keygen_csv, EXPECTED_BRANCH["keygen.csv"]),
+                "signatures_valid.csv": (lambda: signatures_valid_csv(SIGN_1B72F16),
+                                         EXPECTED_BRANCH["signatures_valid.csv"]),
+                "signatures_invalid.csv": (lambda: signatures_invalid_csv(SIGN_1B72F16),
+                                           EXPECTED_BRANCH["signatures_invalid.csv"])}),
+    "pr170": ("SHRINCS/shrincs-bip#170 @ 1ad8847", False, "",
+              {"signatures_verify_only.csv": (signatures_verify_only_csv,
+                                              EXPECTED_PR170["signatures_verify_only.csv"])}),
+    "rule64": ("main @ 4a01ad5..e53fecc, 64-bit rule", True, "",
+               {"keygen.csv": (keygen_csv, EXPECTED_RULE64["keygen.csv"]),
+                "signatures_valid.csv": (lambda: signatures_valid_csv(SIGN_MAIN),
+                                         EXPECTED_RULE64["signatures_valid.csv"])}),
+    "eec73d1": ("negative-test-vectors @ eec73d1 (no longer on a branch), 64-bit rule", True, "eec73d1",
+                {"signatures_valid.csv": (lambda: signatures_valid_csv(SIGN_EEC73D1),
+                                          EXPECTED_EEC73D1["signatures_valid.csv"]),
+                 "signatures_invalid.csv": (lambda: signatures_invalid_csv(SIGN_EEC73D1),
+                                            EXPECTED_EEC73D1["signatures_invalid.csv"])}),
+}
+MODES = {None: ["main"], "--branch": ["branch"], "--pr170": ["pr170"], "--rule64": ["rule64", "eec73d1"]}
+
+
+def regenerate(state):
+    """[(file name, CSV bytes, expected SHA-256)] of one state of STATES."""
+    _, rule64, _, files = STATES[state]
+    with (V3.rule64() if rule64 else contextlib.nullcontext()):
+        return [(name, gen(), expected) for name, (gen, expected) in files.items()]
+
+
+def main(argv):
+    args = argv[1:]
+    modes = [a for a in args if a.startswith("-")]
+    rest = [a for a in args if not a.startswith("-")]
+    if len(modes) > 1 or (modes and modes[0] not in MODES) or len(rest) > 1:
+        print(__doc__.strip().split("\n\n")[1], file=sys.stderr)
         return 2
-    out_dir = args[0] if args else None
-    expected = EXPECTED_BRANCH if branch else EXPECTED_RULE64 if rule64 else EXPECTED
-    print("inputs of %s" % ("negative-test-vectors @ eec73d1, 64-bit rule" if branch else
-                            "main @ 4a01ad5, 64-bit rule" if rule64 else "main @ c0cccc6 (BIP-363)"))
+    out_dir = rest[0] if rest else None
     ok = True
-    with (V3.rule64() if branch or rule64 else contextlib.nullcontext()):
-        data = (("keygen.csv", keygen_csv()), ("signatures_valid.csv", signatures_valid_csv(SIGN_BRANCH if branch else SIGN)))
-    for name, d in data:
-        got = hashlib.sha256(d).hexdigest()
-        same = got == expected[name]
-        ok &= same
-        print("%-22s %s  %s" % (name, got, "MATCH" if same else "MISMATCH (upstream %s)" % expected[name]))
-        if out_dir:
-            with open(os.path.join(out_dir, name), "wb") as f:
-                f.write(d)
+    for state in MODES[modes[0] if modes else None]:
+        label, _, sub, _ = STATES[state]
+        print("inputs of %s" % label)
+        for name, data, expected in regenerate(state):
+            got = hashlib.sha256(data).hexdigest()
+            same = got == expected
+            ok &= same
+            print("  %-26s %s  %s" % (name, got, "MATCH" if same else "MISMATCH (upstream %s)" % expected))
+            if out_dir:
+                os.makedirs(os.path.join(out_dir, sub), exist_ok=True)
+                with open(os.path.join(out_dir, sub, name), "wb") as f:
+                    f.write(data)
     return 0 if ok else 1
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv))

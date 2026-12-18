@@ -1,12 +1,16 @@
 name: conformance
 
 # Other implementations of SHRINCS, run on the verification cases of the
-# vectors. Each job names the FXMSS index rule the implementation follows
-# (ci/rules.py, also in the job summary): BIP-363 (32-bit index, every case
-# matches) or the 64-bit index used before BIP-363 (exactly the cases where
-# the two rules disagree differ). A failure means that an implementation follows
-# neither, or that it could not be built or ran into a sanitizer error or a
-# panic; the vectors themselves are checked by vectors.yml.
+# vectors and on the upstream vectors (the valid and invalid signatures of the
+# SHRINCS negative-test-vectors branch at 1b72f16 and the verify-only one of
+# SHRINCS/shrincs-bip#170, regenerated with their committed fingerprints). Each
+# job follows the branch named in its `ref`, not a fixed commit, and names, for
+# each set, the FXMSS index rule the implementation follows (ci/rules.py, also
+# in the job summary): BIP-363 (32-bit index, every case matches) or the 64-bit
+# index used before BIP-363 (exactly the cases where the two rules disagree
+# differ). A failure means that an implementation follows neither, or that it
+# could not be built or ran into a sanitizer error or a panic; the vectors
+# themselves are checked by vectors.yml.
 
 on:
   push:
@@ -95,3 +99,27 @@ jobs:
           python-version: '3.13'
       - run: rustup toolchain install stable --profile minimal && rustup default stable
       - run: bash ci/check.sh rust shrincs-rs
+
+  go-phoebeorf:
+    name: Go (phoebeorf/shrincs-go)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: phoebeorf/shrincs-go
+          ref: main
+          path: shrincs-go
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.13'
+      # The Go version named by the go directive of the module.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: shrincs-go/go.mod
+          cache: false
+      - run: bash ci/check.sh go shrincs-go

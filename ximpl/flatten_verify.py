@@ -2,11 +2,16 @@
 """Flatten the verification cases of the vectors, for the test suites and
 drivers of other SHRINCS implementations (see ximpl/).
 
-Usage:  python3 -I ximpl/flatten_verify.py [--hashcover] OUT FILE.json [FILE.json ...]
+Usage:  python3 -I ximpl/flatten_verify.py [--hashcover] OUT FILE [FILE ...]
 
-The cases are the signatures of valid_tests, which must verify, and the
-verify_pass_tests and verify_fail_tests of every group of
-sign_verify_vectors.json files, in file order.
+Each FILE is a sign_verify_vectors.json file of this repository or a CSV of
+the SHRINCS repository as written by tools/reproduce_upstream_fp.py. From a
+JSON file, the cases are the signatures of valid_tests, which must verify, and
+the verify_pass_tests and verify_fail_tests of every group, in file order;
+their id is tg_id/tc_name. From a CSV, every row is a case, with the id
+NAME/ROW (ROW counted from 1 after the header): signatures_valid.csv and
+signatures_verify_only.csv must verify, signatures_invalid.csv must not; any
+other CSV name is a usage error.
 
 Without an option, OUT is a TSV file with one line per case: id, pubkey,
 msg, ctx, signature, expected ("1" valid, "0" invalid).
@@ -19,10 +24,24 @@ followed by the case comment.
 
 Every byte field is in lower-case hex (possibly empty).
 """
-import json, sys
+import csv, json, os, sys
+
+CSV_VALID = {"signatures_valid.csv": True, "signatures_verify_only.csv": True, "signatures_invalid.csv": False}
+
+
+def csv_cases(path):
+    name = os.path.basename(path)
+    with open(path, encoding="utf-8", newline="") as fh:
+        rows = list(csv.DictReader(fh))
+    for n, r in enumerate(rows, 1):
+        yield ("%s/%d" % (name[:-len(".csv")], n), r["pubkey"], r["message"], r["ctx"], r["signature"],
+               CSV_VALID[name], r.get("comment", ""))
 
 
 def cases(path):
+    if path.endswith(".csv"):
+        yield from csv_cases(path)
+        return
     with open(path, encoding="utf-8") as fh:
         d = json.load(fh)
     msgs, ctxs = d["msgs"], d["ctxs"]
@@ -44,7 +63,8 @@ def main(argv):
     hashcover = bool(args) and args[0] == "--hashcover"
     if hashcover:
         args = args[1:]
-    if len(args) < 2 or args[0].startswith("-"):
+    if len(args) < 2 or args[0].startswith("-") or any(
+            f.endswith(".csv") and os.path.basename(f) not in CSV_VALID for f in args[1:]):
         print(__doc__.strip().split("\n\n")[1], file=sys.stderr)
         return 2
     rows = [c for f in args[1:] for c in cases(f)]
