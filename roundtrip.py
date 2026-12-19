@@ -17,9 +17,10 @@ side), and compares the two, case by case and field by field. It prints one
 line per input section and exits with status 0 only if every case matches and
 the files hold no other case; any difference makes it exit with status 1.
 
-The --subset form does the same with an older vectors.json (version 1), except
-that the files may hold more cases: it checks that every case of the old file
-is present and identical (the `comment` too, where the old case had one).
+The --subset form does the same with an older vectors.json (version 1 within
+version 2, version 3 within version 3.3), except that the files may hold more
+cases: it checks that every case of the old file is present and identical (the
+`comment` too, where the old case had one).
 
 Comparison rules:
   * Byte strings are compared as lowercase hex, so the uppercase hex of the new
@@ -189,8 +190,11 @@ def rebuild_sign_verify(S):
         if g.get("tg_id") == "synthetic":
             keys_exactly(g, ["tg_id", "pubkeys", "verify_pass_tests", "verify_fail_tests"], "synthetic group")
         else:
-            keys_exactly(g, ["tg_id", "sf_structure", "seckeys", "pubkeys", "valid_tests",
-                             "sign_error_tests", "verify_fail_tests"], "group %r" % g.get("tg_id"))
+            # verify_pass_tests only in a key group that holds some (version 3.3)
+            keys_exactly(g, ["tg_id", "sf_structure", "seckeys", "pubkeys", "valid_tests", "sign_error_tests"]
+                         + (["verify_pass_tests"] if "verify_pass_tests" in g else []) + ["verify_fail_tests"],
+                         "group %r" % g.get("tg_id"))
+            need(g.get("verify_pass_tests", [None]) != [], "group %r: empty verify_pass_tests" % g.get("tg_id"))
     check_tc_ids([g[a] for g in S["test_groups"] for a in arrays if a in g], "sign_verify")
     tg_ids = [g["tg_id"] for g in S["test_groups"]]
     need(len(set(tg_ids)) == len(tg_ids), "sign_verify: duplicate tg_id")
@@ -227,10 +231,10 @@ def rebuild_sign_verify(S):
             s = {"id": c["tc_name"], "kind": kind, "key": "keygen-" + g["tg_id"],
                  "seckey": index(seckeys, c["seckey_index"], w), "message": msg, "ctx": ctx,
                  "state_ctr": c["state_ctr"], "opt_rand": lo_or_none(c["opt_rand"], w)}
-            if c["state_ctr"] is None:
+            if c["state_ctr"] is None or c["opt_rand"] is not None:
                 s["opt_rand_label"] = c["opt_rand_label"]
             else:
-                need(c["opt_rand_label"] is None, w + ": opt_rand_label on a stateful case")
+                need(c["opt_rand_label"] is None, w + ": opt_rand_label on a case with a counter and no opt_rand")
             s.update({"leaf": c["leaf"], "signature_len": len(sig) // 2, "signature": sig,
                       "intermediates": inter, "comment": c["comment"]})
             sign.append(s)

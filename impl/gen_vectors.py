@@ -4,10 +4,12 @@ gen_vectors.py -- deterministic SHRINCS test vectors from shrincs_indep.py.
 Usage:  python3 -I gen_vectors.py [output.json] [--jobs N]   (default: vectors.json here, N = 2)
 
 The version 1 cases are built first, by the code below; the cases added in
-version 2 come from gen_vectors_v2.py and those added in version 3 from
-gen_vectors_v3.py, appended in that order in every section. Version 3 follows
-the 32-bit FXMSS index of BIP-363: the earlier cases that it changes are
-listed in CHANGELOG.md and checked by tools/version_diff.py.
+version 2 come from gen_vectors_v2.py, those added in version 3 from
+gen_vectors_v3.py and those added in version 3.3 from gen_vectors_v3_3.py,
+appended in that order in every section. Version 3 follows the 32-bit FXMSS
+index of BIP-363: the earlier cases that it changes are listed in
+CHANGELOG.md and checked by tools/version_diff.py, which also checks that
+version 3.3 only appends cases to version 3.
 The large BXMSS keys (depth 16 and 20) are computed in N worker processes;
 the output does not depend on N.
 
@@ -35,6 +37,7 @@ sys.path.insert(0, HERE)
 import shrincs_indep as S      # noqa: E402
 import gen_vectors_v2 as V2    # noqa: E402
 import gen_vectors_v3 as V3    # noqa: E402
+import gen_vectors_v3_3 as V33  # noqa: E402
 
 P = b"SHRINCS-indep-vectors/v1/"
 
@@ -375,6 +378,9 @@ def main():
 
     # ---------------- version 3 cases ----------------
     info3 = V3.add_v3(V, keys, MSGS, CTXS, leaf_intermediates, sl_intermediates, tm)
+
+    # ---------------- version 3.3 cases ----------------
+    info33 = V33.add_v3_3(V, keys, MSGS, CTXS, leaf_intermediates, sl_intermediates, tm)
     info["isolation"] = V2.isolate(V)
 
     # ---------------- self-check every vector ----------------
@@ -402,6 +408,7 @@ def main():
     print("rejection stages of the version 2 invalid cases:", dict(sorted(info["stage_count"].items())))
     print("cases isolating each stage (only that check rejects them):", info["isolation"])
     print("version 3 cases:", info3["summary"])
+    print("version 3.3 cases:", info33["summary"])
     if info["skipped"]:
         print("skipped as duplicates of earlier cases:", ", ".join(info["skipped"]))
     print("elapsed %.1fs" % (time.perf_counter() - t0))

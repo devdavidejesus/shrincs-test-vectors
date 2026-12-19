@@ -40,13 +40,16 @@ MSG_LABELS = ["msg/m32", "msg/m1000", "msg/m1"]
 CTX_LABELS = ["ctx/c255", "ctx/c256", "ctx/c1"]
 
 # Number of cases per section of the input (version 1 counts in comments).
-EXPECTED_COUNTS = {"keygen": 29, "leaf_select": 51, "primitives": 10, "sign": 124, "verify": 529}
+EXPECTED_COUNTS = {"keygen": 29, "leaf_select": 51, "primitives": 10, "sign": 130, "verify": 536}
 # version 1: keygen 19, leaf_select 22, primitives 10, sign 60, verify 87
 # version 2: keygen 27, leaf_select 42, primitives 10, sign 118, verify 492
+# version 3: keygen 29, leaf_select 51, primitives 10, sign 124, verify 529
 
 V2_FAIL_PREFIX = "verify-bad-v2-"
 V3_FAIL_PREFIX = "verify-bad-v3-"
 FAIL_PREFIXES = (V2_FAIL_PREFIX, V3_FAIL_PREFIX)
+# valid signatures made by changing a valid signature of the same group (version 3.3)
+V33_PASS_PREFIX = "verify-ok-v3.3-"
 
 SHAPE_NAMES = {0: "UXMSS", 1: "BXMSS"}
 FXMSS_HEIGHT = 255
@@ -423,6 +426,7 @@ def convert(V):
             "pubkeys": [kc["pubkey"]],
             "valid_tests": [],
             "sign_error_tests": [],
+            "verify_pass_tests": [],
             "verify_fail_tests": [],
         }
     synthetic = {"tg_id": "synthetic", "pubkeys": [], "verify_pass_tests": [], "verify_fail_tests": []}
@@ -481,7 +485,7 @@ def convert(V):
         # valid signature
         expected_keys = {"id", "kind", "key", "seckey", "message", "ctx", "state_ctr", "opt_rand",
                          "leaf", "signature_len", "signature", "intermediates"}
-        if c["state_ctr"] is None:
+        if c["state_ctr"] is None or c["opt_rand"] is not None:
             expected_keys = expected_keys | {"opt_rand_label"}
         require(set(c) == expected_keys, "sign fields: " + c["id"])
         require(c["key"].startswith("keygen-") and c["key"][len("keygen-"):] in groups, c["id"])
@@ -493,7 +497,8 @@ def convert(V):
         kind = ("stateless" if c["state_ctr"] is None
                 else "stateless-fallback" if c["leaf"] is None else "stateful")
         require(c["kind"] == kind, "kind: " + c["id"])
-        require(c["signature"] not in valid_sigs or c.get("opt_rand_label") == "pk_seed",
+        require(c["signature"] not in valid_sigs or c.get("opt_rand_label") == "pk_seed"
+                or (kind == "stateful" and c["opt_rand"] is not None),
                 "repeated signature: " + c["id"])
         valid_sigs.setdefault(c["signature"], tg_id)
         im = c["intermediates"]
@@ -502,7 +507,19 @@ def convert(V):
                          short_len(len(bytes.fromhex(ctx)), "context"))
         if kind == "stateful":
             require(set(im) == {"R", "message_digest", "wots_c_counter", "wots_c_indexes"}, c["id"])
-            require(c["opt_rand"] is None, c["id"])
+            if c["opt_rand"] is None:
+                how = ""
+            else:
+                # opt_rand on the stateful path: the bytes of the deterministic case
+                orl = c["opt_rand_label"]
+                require(isinstance(orl, str) and orl != "pk_seed" and bytes_n(orl, 16).hex() == c["opt_rand"],
+                        "opt_rand label: " + c["id"])
+                twin = [o["tc_name"] for o in g["valid_tests"]
+                        if o["expected"] == up(c["signature"]) and o["opt_rand"] is None
+                        and o["state_ctr"] == c["state_ctr"]]
+                require(len(twin) == 1, "stateful opt_rand case without its deterministic twin: " + c["id"])
+                how = ("; opt_rand = bytes_n('%s', 16), which the stateful path ignores: the same bytes as "
+                       "the deterministic case %s" % (orl, twin[0]))
             idx, height = c["leaf"]
             depth = FXMSS_HEIGHT - height
             w = index_width(depth)
@@ -513,8 +530,8 @@ def convert(V):
             inter = {"R": up(im["R"]), "message_digest": up(im["message_digest"]),
                      "wots_c_counter": im["wots_c_counter"], "wots_c_indexes": im["wots_c_indexes"]}
             comment = ("Stateful signature, %s, state_ctr %d: leaf index %d at height %d "
-                       "(depth %d, %d-byte index), %d-byte signature; %s"
-                       % (sname, c["state_ctr"], idx, height, depth, w, len(sig), md))
+                       "(depth %d, %d-byte index), %d-byte signature; %s%s"
+                       % (sname, c["state_ctr"], idx, height, depth, w, len(sig), md, how))
         else:
             require(set(im) == {"R", "fors_digest", "tree_index", "leaf_index"}, c["id"])
             require(sig[0] == FXMSS_HEIGHT and sig[1:17].hex() == im["R"],
@@ -523,9 +540,17 @@ def convert(V):
                      "tree_index": im["tree_index"], "leaf_index": im["leaf_index"]}
             if kind == "stateless-fallback":
                 require(c["state_ctr"] >= leaf_count(g["sf_structure"].lower()), c["id"])
+                if c["opt_rand"] is None:
+                    tail = md
+                else:
+                    # (version 3.3) the fallback is a stateless signature, which uses opt_rand
+                    orl = c["opt_rand_label"]
+                    require(isinstance(orl, str) and orl != "pk_seed" and bytes_n(orl, 16).hex() == c["opt_rand"],
+                            "opt_rand label: " + c["id"])
+                    tail = "hedged, opt_rand = bytes_n('%s', 16); %s" % (orl, md)
                 comment = ("state_ctr %d is past the last leaf of %s (%d leaves): signing falls back "
                            "to a stateless signature, without an error; %s"
-                           % (c["state_ctr"], sname, leaf_count(g["sf_structure"].lower()), md))
+                           % (c["state_ctr"], sname, leaf_count(g["sf_structure"].lower()), tail))
             else:
                 orl = c["opt_rand_label"]
                 if orl is None:
@@ -581,8 +606,20 @@ def convert(V):
             g = synthetic
         else:
             g = owner
-        require(g is synthetic or c["expected"] is False,
+        require(g is synthetic or c["expected"] is False or c["id"].startswith(V33_PASS_PREFIX),
                 "positive verification outside the synthetic group: " + c["id"])
+        if c["id"].startswith(V33_PASS_PREFIX):
+            # "From <signing id>: <what changed>; accepted: <why>"
+            m = re.fullmatch(r"From (sign-[^:]+): (.+); accepted: ([^;]+)", c["comment"])
+            require(m is not None, "comment format: " + c["id"])
+            base = sign_by_id.get(m.group(1))
+            require(base is not None and base.get("kind") == "stateful", "unknown base signature: " + c["id"])
+            require(c["id"].startswith(V33_PASS_PREFIX + m.group(1)[len("sign-"):] + "-"), "id vs base: " + c["id"])
+            require(g is not synthetic and base["key"] == "keygen-" + g["tg_id"]
+                    and c["pubkey"] == g["pubkeys"][0] and c["signature"] != base["signature"]
+                    and c["message"] == msg_hex(base["message"]) and c["ctx"] == ctx_hex(base["ctx"]),
+                    "case not on the key, message and context of its base signature: " + c["id"])
+            require(c["expected"] is True, c["id"])
         if c["id"].startswith(FAIL_PREFIXES):
             prefix = V2_FAIL_PREFIX if c["id"].startswith(V2_FAIL_PREFIX) else V3_FAIL_PREFIX
             # "From <signing id>: <what changed>; rejected at <stage>: <stage text>"
@@ -657,7 +694,9 @@ def convert(V):
                 og["sf_structure"] = g["sf_structure"]
                 og["seckeys"] = [up(x) for x in g["seckeys"]]
             og["pubkeys"] = [up(x) for x in g["pubkeys"]]
-            names = (["valid_tests", "sign_error_tests", "verify_fail_tests"] if g is not synthetic
+            # a key group has verify_pass_tests only if it holds some (version 3.3)
+            names = (["valid_tests", "sign_error_tests"] + (["verify_pass_tests"] if g["verify_pass_tests"] else [])
+                     + ["verify_fail_tests"] if g is not synthetic
                      else ["verify_pass_tests", "verify_fail_tests"])
             for n in names:
                 og[n] = [dict(c) for c in g[n]]
@@ -732,14 +771,15 @@ def count_rows(obj, arrays):
 SV_ARRAYS = ["valid_tests", "sign_error_tests", "verify_pass_tests", "verify_fail_tests"]
 
 
-def big_int_tc_ids(leaf_out):
-    """tc_ids of leaf_select cases holding integers above 2**53."""
+def big_int_tc_ids(out_file):
+    """tc_ids of the cases of a leaf_select or sign_verify file holding integers above 2**53."""
     out = []
-    for g in leaf_out["test_groups"]:
-        for c in g["valid_tests"]:
-            vals = [c["state_ctr"]] + (c["expected"] or [])
-            if any(isinstance(v, int) and v > 2**53 for v in vals):
-                out.append(c["tc_id"])
+    for g in out_file["test_groups"]:
+        for arr in SV_ARRAYS:
+            for c in g.get(arr, []):
+                vals = [c.get("state_ctr")] + (c.get("expected") if isinstance(c.get("expected"), list) else [])
+                if any(isinstance(v, int) and v > 2**53 for v in vals):
+                    out.append(c["tc_id"])
     return out
 
 
@@ -779,11 +819,12 @@ def render_summary(keygen_out, leaf_out, sv_out, prim_out, kg_large, sv_large, i
     w("(sha256 `%s`) from these files" % input_sha)
     w("and compares them one by one.")
     w("")
-    w("This is version 3 of the collection. It follows the change of 2026-12-15 that")
-    w("cut the FXMSS index of BIP-363 from 64 to 32 bits: the leaf index of a leaf")
+    w("This is version 3.3 of the collection. Version 3 follows the change of 2026-12-15")
+    w("that cut the FXMSS index of BIP-363 from 64 to 32 bits: the leaf index of a leaf")
     w("deeper than 32 now takes 4 bytes. The cases of version 2 that this changes are")
     w("listed in `CHANGELOG.md`, and `tools/version_diff.py` checks that nothing else")
-    w("changed.")
+    w("changed. Version 3.3 adds cases and changes none of version 3, which")
+    w("`tools/version_diff.py --appended` checks too.")
     w("")
     w("## Two sets")
     w("")
@@ -882,6 +923,17 @@ def render_summary(keygen_out, leaf_out, sv_out, prim_out, kg_large, sv_large, i
     w("`pubkey_index`; all of them share `pk_seed` and `sl_root`. These cases follow the verification")
     w("algorithm of `shrincs_verify`, which accepts any leaf index below `2**min(leaf_depth, 32)`.")
     w("They check that a verifier adds no restriction of its own.")
+    w("")
+    pass_bases = [(g["tg_id"], c["tc_name"]) for g in sv_out["test_groups"] + sv_large["test_groups"]
+                  if g["tg_id"] != "synthetic" for c in g.get("verify_pass_tests", [])]
+    w("A key group holds `verify_pass_tests` only since version 3.3, and only if it has")
+    w("some: valid signatures that a signer must not produce, made by changing a valid")
+    w("signature of the group. Their `comment` has the form")
+    w("`From <tc_name of the valid case>: <what was changed>; accepted: <why>`, and")
+    w("`convert.py` checks that the base signature is in the same group, with the same")
+    w("key, message and context. The case%s: %s."
+      % ("" if len(pass_bases) == 1 else "s",
+         ", ".join("`%s` (group `%s`)" % (n, t) for t, n in pass_bases)))
     w("")
     w("| File | Group | `sf_structure` | `seckeys` | `pubkeys` | `valid_tests` | `sign_error_tests` | `verify_pass_tests` | `verify_fail_tests` |")
     w("|---|---|---|---|---|---|---|---|---|")
@@ -1020,9 +1072,14 @@ def render_summary(keygen_out, leaf_out, sv_out, prim_out, kg_large, sv_large, i
     w("## Fields")
     w("")
     bigs = big_int_tc_ids(leaf_out)
+    sv_bigs = big_int_tc_ids(sv_out)
     w("All byte strings are uppercase hex, as in BIP-445. Integers are JSON numbers.")
-    if bigs:
-        w("`leaf_select` cases %s hold integers above `2**53`," % ", ".join(str(t) for t in bigs))
+    if bigs or sv_bigs:
+        where = ["the case%s with `tc_id` %s in `%s`" % ("" if len(ids) == 1 else "s", ", ".join(str(t) for t in ids), f)
+                 for ids, f in ((bigs, "leaf_select_vectors.json"), (sv_bigs, "sign_verify_vectors.json")) if ids]
+        text = " and ".join(where)
+        w("%s %s above `2**53`," % (text[0].upper() + text[1:], "holds an integer" if len(bigs) + len(sv_bigs) == 1
+                                     else "hold integers"))
         w("past the exact integer range of IEEE-754 doubles, so parse integers as exact")
         w("64-bit values.")
     else:
@@ -1110,8 +1167,8 @@ def render_summary(keygen_out, leaf_out, sv_out, prim_out, kg_large, sv_large, i
     w('P = "SHRINCS-indep-vectors/v1/"   (label and P as ASCII; the counter is one byte)')
     w("```")
     w("")
-    w("(Versions 2 and 3 keep the same `P`, so every earlier input is unchanged.) Seeds are")
-    w("`bytes_n(seed_label, 48)`. In `primitives`, the inputs are")
+    w("(Versions 2, 3 and 3.3 keep the same `P`, so every earlier input is unchanged.)")
+    w("Seeds are `bytes_n(seed_label, 48)`. In `primitives`, the inputs are")
     w("`bytes_n('prim/pk_seed', 16)`, `bytes_n('prim/sk_seed', 16)` and")
     w("`bytes_n('prim/digest', 32)`, as each case's `comment` says. The version 1 verify")
     bases = ["`%s` (group `%s`)" % (b, t) for t, b in info["fail_bases"]]

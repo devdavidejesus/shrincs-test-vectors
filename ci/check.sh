@@ -158,6 +158,7 @@ checkout_dir() {
 
 mode=${1:-}
 V2_COMMIT=df802df49f261b928db96a658fbc6cab290f488b   # version 2 of the vectors
+V3_COMMIT=bc36456822d71093c2edb7a3a55d7764984e037c   # version 3 of the vectors (the same in 3.1 and 3.2)
 "$PY" -I -c 'import sys; print("Python", sys.version.split()[0])'
 
 case "$mode" in
@@ -187,12 +188,16 @@ case "$mode" in
     # ci/upstream_fp.py accepts exactly the known states of main (the branch read from $tmp/b53ebe2).
     run "$PY" -I ci/upstream_fp_test.py "$tmp/b53ebe2"
     rm -rf "$tmp"
-    # Version 3 changes the cases of version 2 only where BIP-363 changed them (needs the git history).
+    # Version 3 changes the cases of version 2 only where BIP-363 changed them, and version 3.3
+    # only appends cases to version 3 (needs the git history).
     tmp=$(mktemp -d) || exit 2
-    if git show "$V2_COMMIT:impl/vectors.json" > "$tmp/v2.json" 2>/dev/null; then
-      run "$PY" -I tools/version_diff.py "$tmp/v2.json" impl/vectors.json
+    if git show "$V2_COMMIT:impl/vectors.json" > "$tmp/v2.json" 2>/dev/null \
+        && git show "$V3_COMMIT:impl/vectors.json" > "$tmp/v3.json" 2>/dev/null; then
+      run "$PY" -I tools/version_diff.py "$tmp/v2.json" "$tmp/v3.json"
+      run "$PY" -I tools/version_diff.py --appended "$tmp/v3.json" impl/vectors.json
+      run "$PY" -I ci/version_diff_test.py "$tmp/v3.json" impl/vectors.json
     else
-      echo; echo "+ tools/version_diff.py: the commit $V2_COMMIT of version 2 is not in this clone (git fetch --unshallow)"
+      echo; echo "+ tools/version_diff.py: the commits $V2_COMMIT and $V3_COMMIT of versions 2 and 3 are not both in this clone (git fetch --unshallow)"
       failed+=("tools/version_diff.py (no git history)")
     fi
     rm -rf "$tmp"

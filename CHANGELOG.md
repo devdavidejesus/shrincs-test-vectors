@@ -2,6 +2,40 @@
 
 Each version keeps every case of the previous one unchanged, unless the specification changes them.
 
+## Version 3.3 (2026-12-19)
+
+756 cases (719 checks in the main set, 37 in the large set, which is unchanged). Version 3.3 adds 13 cases to the main set: 6 signing cases, the 6 verification cases of their signatures, and 1 more verification case. It changes no case of version 3: `tools/version_diff.py --appended` checks that every section of version 3 is unchanged and in its place and that exactly these cases come after it. Each of the 6 signing cases and the extra verification case catches a fault of an implementation that no case of version 3 catches, and no upstream vector either (except the verify-only vector of [SHRINCS/shrincs-bip#170](https://github.com/SHRINCS/shrincs-bip/pull/170) for the last one). Each fault was written into a copy of `impl/shrincs_indep.py`: the copy passes every case of version 3 and fails the new case. The new cases follow BIP-363 at [bitcoin/bips#2407](https://github.com/bitcoin/bips/pull/2407) `19e3902` (with `bip-0363/impl/shrincs.py` the same file as `impl/shrincs.py` of SHRINCS main at `72c56c1`).
+
+| Kind of case | Version 3 | Version 3.3 |
+|---|---|---|
+| Key generation, valid structures | 19 | 19 |
+| Key generation, invalid structures | 10 | 10 |
+| Leaf selection | 51 | 51 |
+| Stateful signatures | 68 | 72 |
+| Stateless signatures | 35 | 35 |
+| Stateless fallback (counter past the last leaf) | 8 | 10 |
+| Signing errors | 13 | 13 |
+| Verification failures | 412 | 412 |
+| Verification successes outside signing cases | 6 | 7 |
+| Primitives | 10 | 10 |
+
+Added (`impl/gen_vectors_v3_3.py`):
+
+* `sign-U3-ctr1-optrand`: the signing case of `sign-U3-ctr1` with `opt_rand = bytes_n('v3.3/rand/stateful', 16)`. The stateful path ignores `opt_rand` (`shrincs_sign`; `PRF_msg_sf` takes no additional randomness, so stateful signing is deterministic), so the expected bytes are those of `sign-U3-ctr1`, which the generator checks. A signer that mixes `opt_rand` into the stateful randomizer `R` signs two different digests with one WOTS+C key when a call is repeated with the same counter. Neither this repository nor the upstream vectors had a stateful signing case with `opt_rand`.
+* `sign-B5-ctr4294967313` and `sign-U3-ctr18446744073709551615`: the stateless fallback at the state counters `2**32 + 17` and `2**64 - 1`; `state_ctr` is a `UInt64`. A signer that truncates the counter to 32 bits signs with leaf 17 of B5, the leaf of `sign-B5-ctr17` (the generator checks this); one that reads it as a signed 64-bit integer gets -1. The second case has `opt_rand = bytes_n('v3.3/rand/fallback', 16)`, which the fallback, a stateless signature, uses: it catches a signer that drops `opt_rand` whenever a counter is given. Before, the largest counter of a signing case was `2**20` (large set), and only the leaf selection cases reached `2**32`.
+* `sign-U255-ctr16`, `sign-U255-ctr23` and `sign-U255-ctr24`: stateful signatures at leaf depths 17, 24 and 25, the first and the last depths with a 3-byte leaf index and the first with 4 bytes. The valid signatures of the main set had 1, 2 and 4-byte indexes only; a 3-byte one was in the large set (depth 20), which the daily reference jobs only verify. An off-by-one at either change of width passed every case.
+* `verify-ok-v3.3-B3-ctr5-next-counter`, the first `verify_pass_tests` case of a key group: the signature of `sign-B3-ctr5` with the next WOTS+C counter that reaches the constant sum, 150 instead of 42, and the chains signed for it. The verifier accepts every counter that reaches the constant sum; a verifier that requires the smallest one, which a signer must use, rejects it. It combines the version 2 failure cases `counter-next-valid` and `chains-for-next-counter` of the same base.
+
+Not added: a second signature with the WOTS+C counter 0, since `sign-U2-ctr2` (and `verify-ok-synthetic-2`) already has it and catches a grinding loop that starts at 1 and a verifier that rejects the counter 0; and a case for a verifier that compares only 8 of the 16 bytes of the recomputed root (a `memcmp` with the size of a pointer, or a comparison as `uint64`): `sf_root` and `sl_root` are inputs of the hashes, so any change of the public key changes the whole recomputed root, and a signature whose recomputed root matches in those 8 bytes but not in all 16 takes about `2**64` attempts to find.
+
+Tools:
+
+* `convert.py` and `roundtrip.py`: a stateful or fallback signing case may have `opt_rand`, with its `opt_rand_label`; a stateful one needs a deterministic case of the same group with the same bytes. A key group has `verify_pass_tests` when it holds some, each with a comment `From <tc_name>: <what was changed>; accepted: <why>` that names a stateful signature of the group, on the same key, message and context. The summary names the cases with integers above `2**53` in `sign_verify_vectors.json` too, by file and `tc_id`, and says that versions 2, 3 and 3.3 keep the same derivation prefix `P`.
+* `tools/version_diff.py --appended` (new form) checks version 3.3 against version 3, comparing the cases with their JSON types (`true` is not `1`, `5` is not `5.0`). `ci/check.sh self` runs the first form on versions 2 and 3 (`bc36456`), and the new one on version 3 and the current vectors.
+* `ci/version_diff_test.py`, run by `ci/check.sh self`: changes single cases, their order and `meta` of version 3.3, and requires `tools/version_diff.py --appended` to flag each change.
+
+In `vectors/sign_verify_vectors.json`, where `tc_id` numbers the cases in file order, the new cases sit in their key groups, so 395 of the 515 cases of version 3 have a new `tc_id`; their `tc_name`, their content and their relative order are unchanged (`roundtrip.py --subset` with the `impl/vectors.json` of version 3: 743/743). In `impl/vectors.json`, `meta.version` is now the string `"3.3"`; it was the integer `3`.
+
 ## Version 3.2 (2026-12-18)
 
 The vector files are those of version 3, unchanged; version 3.2 changes the tools, the workflows and the documentation. On the SHRINCS side, the `negative-test-vectors` branch ([SHRINCS/shrincs-bip#144](https://github.com/SHRINCS/shrincs-bip/pull/144)) moved on 2026-12-18 from `1b72f16` to `b53ebe2`, in five commits (`63cff5d`, `7badaf4`, `ad8b78b`, `a805828`, `b53ebe2`); main moved from `e31cdfe` to `72c56c1` with the same fingerprints: in `impl/shrincs.py`, SHRINCS/shrincs-bip#203 (`ddcefe0`) adds a cache and SHRINCS/shrincs-bip#182 changes a docstring; the other merges change documentation, a test and CI; and SHRINCS/shrincs-bip#170 is still at `1ad8847`. [bitcoin/bips#2407](https://github.com/bitcoin/bips/pull/2407) moved on 2026-12-18 from `0e04c85` to `19e3902`, in ten commits that change no result of key generation, signing or verification: the text and `bip-0363/docs` (among them the 32-bit width of the FXMSS node index in the address description, as `FXMSS_INDEX_BITS` already was, and a section on key pairs with a disabled signing component, which are not outputs of `shrincs_keygen`), and `bip-0363/impl/shrincs.py`, now the same file as `impl/shrincs.py` of SHRINCS main at `72c56c1` (a faster `replicate`, a cache for `zeros`, type annotations and docstrings).
