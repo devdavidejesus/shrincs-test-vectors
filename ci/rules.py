@@ -68,9 +68,8 @@ def main(argv):
     with V3.rule64():
         old = {r[0]: S.shrincs_verify(*(bytes.fromhex(x) for x in (r[2], r[4], r[3], r[1]))) for r in run}
     lag = {i for i, v in old.items() if v != expected[i]}
-    for r in run:      # the model itself must be right where the two rules agree
-        if r[0] not in lag:
-            assert S.shrincs_verify(*(bytes.fromhex(x) for x in (r[2], r[4], r[3], r[1]))) == expected[r[0]], r[0]
+    for r in run:      # the model itself must give the expected result of every case, so lag is where the rules differ
+        assert S.shrincs_verify(*(bytes.fromhex(x) for x in (r[2], r[4], r[3], r[1]))) == expected[r[0]], r[0]
 
     rule = None
     if not problems and not mism:

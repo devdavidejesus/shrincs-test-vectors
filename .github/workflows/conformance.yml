@@ -2,7 +2,7 @@ name: conformance
 
 # Other implementations of SHRINCS, run on the verification cases of the
 # vectors and on the upstream vectors (the valid and invalid signatures of the
-# SHRINCS negative-test-vectors branch at 1b72f16 and the verify-only one of
+# SHRINCS negative-test-vectors branch at b53ebe2 and the verify-only one of
 # SHRINCS/shrincs-bip#170, regenerated with their committed fingerprints). Each
 # job follows the branch named in its `ref`, not a fixed commit, and names, for
 # each set, the FXMSS index rule the implementation follows (ci/rules.py, also
@@ -79,26 +79,6 @@ jobs:
       - run: bash ci/check.sh c shrincs-c
         env:
           CC: gcc
-
-  rust-yuvadm:
-    name: Rust (yuvadm/shrincs)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: yuvadm/shrincs
-          ref: main
-          path: shrincs-rs
-          persist-credentials: false
-      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version: '3.13'
-      - run: rustup toolchain install stable --profile minimal && rustup default stable
-      - run: bash ci/check.sh rust shrincs-rs
 
   go-phoebeorf:
     name: Go (phoebeorf/shrincs-go)

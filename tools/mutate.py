@@ -6,7 +6,6 @@ Usage:
     python3 -I tools/mutate.py show   IMPL.py ID [ID ...]
     python3 -I tools/mutate.py run    IMPL.py VECTORS_DIR OUT.json [--jobs N] [--timeout S] [--ids A-B,C,...]
                                       [--no-import-check] [--runner RUNNER.py]
-    python3 -I tools/mutate.py report OUT.json NOTES.json REPORT.md
 
 Mutants are made from the syntax tree of IMPL.py (module `ast`), one change
 per mutant, by these operators:
@@ -52,7 +51,6 @@ tests.py by another script with the same command line and exit statuses.
 import ast
 import json
 import os
-import re
 import subprocess
 import sys
 import tempfile
@@ -442,141 +440,6 @@ def cmd_show(impl, ids):
     return 0
 
 
-# --------------------------------------------------------------------------
-# Report (Markdown)
-# --------------------------------------------------------------------------
-
-def md_escape(s):
-    return (s or "").replace("|", "\\|").replace("`", "'")
-
-
-def cmd_report(out_path, notes_path, report_path):
-    """REPORT.md from a results file (as written by `run`, possibly merged from
-    several runs) and a notes file: {"header", "intro": [...], "sections":
-    [{"title", "body": [...]}], "equivalent": {id: why}, "timeout": {id: [kind, why]}}.
-    A result may carry "noimport_status"/"noimport_detail": its outcome with
-    --no-import-check."""
-    with open(out_path) as f:
-        R = json.load(f)
-    notes = {}
-    if os.path.exists(notes_path):
-        with open(notes_path) as f:
-            notes = json.load(f)
-    eq = notes.get("equivalent", {})
-    to = notes.get("timeout", {})
-    res = R["results"]
-
-    def final(r):
-        st = r["status"]
-        if st == "survived":
-            return "equivalent" if str(r["id"]) in eq else "survived"
-        if st == "timeout":
-            return "timeout-equivalent" if to.get(str(r["id"]), [""])[0] == "equivalent" else "timeout-detected"
-        return st
-    counts, by_op = {}, {}
-    for r in res:
-        st = final(r)
-        counts[st] = counts.get(st, 0) + 1
-        by_op.setdefault(r["op"], {}).setdefault(st, 0)
-        by_op[r["op"]][st] += 1
-    lines = []
-    w = lines.append
-    w(notes.get("header", "# Mutation testing"))
-    w("")
-    for para in notes.get("intro", []):
-        w(para)
-        w("")
-    w("## Números")
-    w("")
-    w("| Resultado | Mutantes |")
-    w("|---|---|")
-    names = [("killed", "mortos pelos vetores"),
-             ("timeout-detected", "timeout, detectado (o mutante trava num caso que espera erro)"),
-             ("timeout-equivalent", "timeout, equivalente (mesma saída, só mais lento)"),
-             ("load-error", "erro de carga (não importa; reavaliados abaixo)"),
-             ("equivalent", "sobreviventes equivalentes"),
-             ("survived", "sobreviventes não equivalentes (lacunas abertas)")]
-    for k, label in names:
-        w("| %s | %d |" % (label, counts.get(k, 0)))
-    w("| **total** | **%d** |" % len(res))
-    w("")
-    ni = [r for r in res if r["status"] == "load-error"]
-    nic = {}
-    for r in ni:
-        k = r.get("noimport_status", "não reavaliado")
-        if k == "survived":
-            k = "equivalent" if str(r["id"]) in eq else "survived"
-        nic[k] = nic.get(k, 0) + 1
-    if ni:
-        w("Os %d erros de carga foram executados de novo com a autoverificação das constantes neutralizada"
-          " (`--no-import-check`), para julgar o defeito só pelos vetores: %s." % (
-              len(ni), ", ".join("%s %d" % ({"killed": "mortos", "load-error": "ainda não carregam",
-                                             "equivalent": "equivalentes", "survived": "SOBREVIVENTES",
-                                             "timeout": "timeout"}.get(k, k), v) for k, v in sorted(nic.items()))))
-        w("")
-    w("Regiões não mutadas (nós/instruções pulados): %s." % ", ".join(
-        "%s %d" % (k, v) for k, v in R["skipped_regions"].items()))
-    w("")
-    w("| Operador | mortos | timeout detectado | timeout equivalente | erro de carga | equivalentes | lacunas |")
-    w("|---|---|---|---|---|---|---|")
-    for op in sorted(by_op):
-        d = by_op[op]
-        w("| %s | %d | %d | %d | %d | %d | %d |" % (op, d.get("killed", 0), d.get("timeout-detected", 0),
-                                                    d.get("timeout-equivalent", 0), d.get("load-error", 0),
-                                                    d.get("equivalent", 0), d.get("survived", 0)))
-    w("")
-    for sec in notes.get("sections", []):
-        w("## " + sec["title"])
-        w("")
-        for para in sec["body"]:
-            w(para)
-            w("")
-    w("## Sobreviventes equivalentes")
-    w("")
-    w("| # | Função:linha | Operador | Mudança | Por que é equivalente |")
-    w("|---|---|---|---|---|")
-    for r in res:
-        if str(r["id"]) in eq and (r["status"] == "survived" or r.get("noimport_status") == "survived"):
-            w("| %d | `%s`:%d | %s | `%s` -> `%s` | %s |" % (r["id"], r["func"], r["line"], r["op"],
-                                                           md_escape(r["orig"]), md_escape(r["repl"]),
-                                                           md_escape(eq[str(r["id"])])))
-    w("")
-    if to:
-        w("## Timeouts")
-        w("")
-        w("| # | Função:linha | Mudança | Classificação | Motivo |")
-        w("|---|---|---|---|---|")
-        for r in res:
-            if r["status"] == "timeout":
-                kind, why = to.get(str(r["id"]), ["?", ""])
-                w("| %d | `%s`:%d | `%s` -> `%s` | %s | %s |" % (r["id"], r["func"], r["line"], md_escape(r["orig"]),
-                                                              md_escape(r["repl"]), kind, md_escape(why)))
-        w("")
-    w("## Tabela completa")
-    w("")
-    w("| # | Função:linha | Operador | Mudança | Resultado | Detalhe | s |")
-    w("|---|---|---|---|---|---|---|")
-    label = {"killed": "morto", "survived": "SOBREVIVENTE", "equivalent": "equivalente", "load-error": "erro de carga",
-             "timeout-detected": "timeout (detectado)", "timeout-equivalent": "timeout (equivalente)"}
-    for r in res:
-        st = label[final(r)]
-        det = r.get("detail") or ""
-        if r["status"] == "load-error" and "noimport_status" in r:
-            nst = r["noimport_status"]
-            if nst == "survived":
-                nst = "equivalente" if str(r["id"]) in eq else "SOBREVIVENTE"
-            st += "; sem a autoverificação: " + {"killed": "morto"}.get(nst, nst)
-            det = (r.get("noimport_detail") or "") if nst == "morto" or r["noimport_status"] == "killed" else det[:80]
-        w("| %d | `%s`:%d | %s %s | `%s` -> `%s` | %s | %s | %.1f |" % (
-            r["id"], r["func"], r["line"], r["op"], md_escape(r["desc"]), md_escape(r["orig"]),
-            md_escape(r["repl"]), st, md_escape(det[:120]), r["seconds"]))
-    w("")
-    with open(report_path, "w") as f:
-        f.write("\n".join(lines))
-    print("wrote", report_path, counts, "load errors re-run:", nic)
-    return 0
-
-
 def main(argv):
     if len(argv) < 3:
         print(__doc__.strip().split("\n\n")[1], file=sys.stderr)
@@ -586,8 +449,6 @@ def main(argv):
         return cmd_list(argv[2])
     if cmd == "show":
         return cmd_show(argv[2], argv[3:])
-    if cmd == "report":
-        return cmd_report(argv[2], argv[3], argv[4])
     if cmd == "run":
         impl, vdir, out = argv[2], argv[3], argv[4]
         rest = argv[5:]
