@@ -7,8 +7,15 @@
 [![Dependencies: none](https://img.shields.io/badge/dependencies-none-brightgreen.svg)](#reproducibility)
 
 Supplementary test vectors for SHRINCS, BIP-363, for implementers and reviewers of the proposal: 773 deterministic cases, generated from the proposal text by a Python implementation written separately from the reference implementation.
-They are checked every day against the reference implementation and, for the verification cases, against the C++ verifier of [Hashcover](https://github.com/bitcoin-hashcover/bitcoin), the C implementation [shrincs-c](https://github.com/21Fruits/shrincs-c) and the Go package [shrincs-go](https://github.com/phoebeorf/shrincs-go) (see [Implementations checked](#implementations-checked)).
-These three also run the upstream vectors of the SHRINCS authors, regenerated here byte for byte; with the implementation of this repository, each upstream invalid signature is also checked to fail for the reason its label gives (see [Upstream negative vectors](#upstream-negative-vectors)).
+
+They are checked every day against other implementations (see [Implementations checked](#implementations-checked)):
+
+* **The reference implementation**, in [SHRINCS/shrincs-bip](https://github.com/SHRINCS/shrincs-bip) and in [bitcoin/bips#2407](https://github.com/bitcoin/bips/pull/2407): it passes the main set and the verification of the large set.
+* **[shrincs-c](https://github.com/21Fruits/shrincs-c) (C) and [shrincs-go](https://github.com/phoebeorf/shrincs-go) (Go):** they agree with every verification case they can take.
+* **[Hashcover](https://github.com/bitcoin-hashcover/bitcoin) (C++):** as of 2026-12-25 it follows the 64-bit index used before BIP-363, so its results differ from the expected ones on 21 of the 553 verification cases, exactly those that the earlier rule predicts (see [FXMSS index rule](#fxmss-index-rule)).
+
+These are test results on the vectors, not an endorsement or an audit of any implementation.
+shrincs-c, shrincs-go and Hashcover also run the upstream vectors of the SHRINCS authors, regenerated here byte for byte; with the implementation of this repository, each upstream invalid signature is also checked to fail for the reason its label gives (see [Upstream negative vectors](#upstream-negative-vectors)).
 
 Specification: BIP-363, [bitcoin/bips#2407](https://github.com/bitcoin/bips/pull/2407), version 0.2.0, with the 32-bit FXMSS index of 2026-12-15, at commit `19e3902` (2026-12-18).
 The vectors of version 3 were made on `0e04c85`; the ten commits since then do not change the result of key generation, signing or verification (see `CHANGELOG.md`). The cases added in versions 3.3 and 3.4 were checked against the text at `19e3902`.
@@ -119,7 +126,7 @@ The 64-bit rule is modelled by the implementation of this repository with the ea
 That model reproduces the fingerprints committed upstream under that rule (see [Validation](#validation)).
 The summary of each conformance job starts with the repository and the commit that were checked.
 
-### Status on 2026-12-18
+### Status on 2026-12-25
 
 The index width is read from the source of each head; the rule each run finds is in its job summary.
 
@@ -138,7 +145,7 @@ The commits named above are the heads seen on the dates given, not pins.
 An implementation is checked every day if its license allows it (all three are MIT) and either:
 
 * it is the implementation of a published proposal (Hashcover), or
-* it follows BIP-363 as it stands: its daily run finds the BIP-363 rule on both sets (shrincs-c and shrincs-go on 2026-12-18).
+* it follows BIP-363 as it stands: its daily run finds the BIP-363 rule on both sets (shrincs-c and shrincs-go on 2026-12-25).
 
 When a change of BIP-363 changes verification results, an implementation of the second kind that does not follow it within 30 days leaves the workflow.
 One that meets the criterion can be added with a driver in `ximpl/`.
@@ -307,7 +314,7 @@ The faults come from the list that Bortlesboat [posted on SHRINCS/shrincs-bip#14
 
   | Upstream state | `tools/reproduce_upstream_fp.py` | Files | SHA-256 |
   |---|---|---|---|
-  | main since `74180e3`, the merge of SHRINCS/shrincs-bip#167 (`72c56c1` on 2026-12-18) | no option | `vectors/keygen.csv`, `vectors/signatures_valid.csv` | `bb95274a...`, `7db1e210...` |
+  | main since `74180e3`, the merge of SHRINCS/shrincs-bip#167 (`f1af5a7` on 2026-12-25) | no option | `vectors/keygen.csv`, `vectors/signatures_valid.csv` | `bb95274a...`, `7db1e210...` |
   | the `negative-test-vectors` branch at `b53ebe2`, SHRINCS/shrincs-bip#144 | `--branch` | the same two files and `vectors/signatures_invalid.csv` | `bb95274a...`, `369a02b9...`, `2a6b60b4...` |
   | the same branch at its previous head `1b72f16` | `--branch-1b72f16` | the same three files | `bb95274a...`, `89f3ba1f...`, `81862945...` |
   | SHRINCS/shrincs-bip#170 at `1ad8847` | `--pr170` | `vectors/signatures_verify_only.csv` | `07d15cac...` |
