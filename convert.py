@@ -40,16 +40,20 @@ MSG_LABELS = ["msg/m32", "msg/m1000", "msg/m1"]
 CTX_LABELS = ["ctx/c255", "ctx/c256", "ctx/c1"]
 
 # Number of cases per section of the input (version 1 counts in comments).
-EXPECTED_COUNTS = {"keygen": 29, "leaf_select": 51, "primitives": 10, "sign": 130, "verify": 536}
+EXPECTED_COUNTS = {"keygen": 29, "leaf_select": 51, "primitives": 10, "sign": 130, "verify": 553}
 # version 1: keygen 19, leaf_select 22, primitives 10, sign 60, verify 87
 # version 2: keygen 27, leaf_select 42, primitives 10, sign 118, verify 492
 # version 3: keygen 29, leaf_select 51, primitives 10, sign 124, verify 529
+# version 3.3: keygen 29, leaf_select 51, primitives 10, sign 130, verify 536
 
 V2_FAIL_PREFIX = "verify-bad-v2-"
 V3_FAIL_PREFIX = "verify-bad-v3-"
 FAIL_PREFIXES = (V2_FAIL_PREFIX, V3_FAIL_PREFIX)
 # valid signatures made by changing a valid signature of the same group (version 3.3)
 V33_PASS_PREFIX = "verify-ok-v3.3-"
+# signatures on public keys whose roots were chosen, in a group of their own (version 3.4)
+V34_PREFIXES = ("verify-ok-v3.4-", "verify-bad-v3.4-")
+CHOSEN_GROUP = "chosen-roots"
 
 SHAPE_NAMES = {0: "UXMSS", 1: "BXMSS"}
 FXMSS_HEIGHT = 255
@@ -430,6 +434,8 @@ def convert(V):
             "verify_fail_tests": [],
         }
     synthetic = {"tg_id": "synthetic", "pubkeys": [], "verify_pass_tests": [], "verify_fail_tests": []}
+    chosen = {"tg_id": CHOSEN_GROUP, "pubkeys": [], "verify_pass_tests": [], "verify_fail_tests": []}
+    keyless = (synthetic, chosen)
 
     sign_by_id = {}
     valid_sigs = {}                 # signature hex -> tg_id
@@ -602,11 +608,19 @@ def convert(V):
         owner = next((g for g in groups.values() if g["pubkeys"][0] == c["pubkey"]), None)
         if owner is None and c["signature"] in valid_sigs:
             owner = groups[valid_sigs[c["signature"]]]
-        if owner is None:
+        if c["id"].startswith(V34_PREFIXES):
+            require(owner is None, "version 3.4 case on the key or the signature of a key group: " + c["id"])
+            stage = re.fullmatch(r".+; rejected at ([a-z-]+): [^;]+", c["comment"])
+            require(c["id"].startswith("verify-ok-") is c["expected"]
+                    and (re.fullmatch(r".+; accepted: [^;]+", c["comment"]) is not None if c["expected"]
+                         else stage is not None and stage.group(1) in meta["v2_reject_stages"]),
+                    "comment format: " + c["id"])
+            g = chosen
+        elif owner is None:
             g = synthetic
         else:
             g = owner
-        require(g is synthetic or c["expected"] is False or c["id"].startswith(V33_PASS_PREFIX),
+        require(g in keyless or c["expected"] is False or c["id"].startswith(V33_PASS_PREFIX),
                 "positive verification outside the synthetic group: " + c["id"])
         if c["id"].startswith(V33_PASS_PREFIX):
             # "From <signing id>: <what changed>; accepted: <why>"
@@ -650,9 +664,15 @@ def convert(V):
     require(folded == valid_ids, "every valid signature needs exactly one verify-ok case")
     require(len(synthetic["verify_pass_tests"]) == 6 and len(synthetic["verify_fail_tests"]) == 3,
             "unexpected synthetic split")
+    require(len(chosen["verify_pass_tests"]) == 2 and len(chosen["verify_fail_tests"]) == 15,
+            "unexpected split of the chosen-roots group")
 
     key_desc = {}                    # (tg_id, "seckeys"/"pubkeys", index) -> text
-    for g in list(groups.values()) + [synthetic]:
+    for g in list(groups.values()) + [synthetic, chosen]:
+        if g is chosen:
+            require(len({pk[:32] for pk in g["pubkeys"]} | {synthetic["pubkeys"][0][:32]}) == 1,
+                    "the chosen-roots pubkeys share the pk_seed of the synthetic ones")
+            continue
         if g is synthetic:
             base = bytes.fromhex(g["pubkeys"][0])
             for i, pk in enumerate(g["pubkeys"]):
@@ -690,13 +710,13 @@ def convert(V):
         out_groups = []
         for g in group_list:
             og = {"tg_id": g["tg_id"]}
-            if g is not synthetic:
+            if g not in keyless:
                 og["sf_structure"] = g["sf_structure"]
                 og["seckeys"] = [up(x) for x in g["seckeys"]]
             og["pubkeys"] = [up(x) for x in g["pubkeys"]]
             # a key group has verify_pass_tests only if it holds some (version 3.3)
             names = (["valid_tests", "sign_error_tests"] + (["verify_pass_tests"] if g["verify_pass_tests"] else [])
-                     + ["verify_fail_tests"] if g is not synthetic
+                     + ["verify_fail_tests"] if g not in keyless
                      else ["verify_pass_tests", "verify_fail_tests"])
             for n in names:
                 og[n] = [dict(c) for c in g[n]]
@@ -723,7 +743,7 @@ def convert(V):
         return ({"msgs": [up(x) for x in mitems], "ctxs": [up(x) for x in citems], "test_groups": out_groups},
                 msg_desc, ctx_desc)
 
-    main_groups = [g for g in groups.values() if g["tg_id"] not in large_keys] + [synthetic]
+    main_groups = [g for g in groups.values() if g["tg_id"] not in large_keys] + [synthetic, chosen]
     big_groups = [g for g in groups.values() if g["tg_id"] in large_keys]
     for g in big_groups:
         require(not g["sign_error_tests"], "sign error cases in a large group")
@@ -819,12 +839,12 @@ def render_summary(keygen_out, leaf_out, sv_out, prim_out, kg_large, sv_large, i
     w("(sha256 `%s`) from these files" % input_sha)
     w("and compares them one by one.")
     w("")
-    w("This is version 3.3 of the collection. Version 3 follows the change of 2026-12-15")
+    w("This is version 3.4 of the collection. Version 3 follows the change of 2026-12-15")
     w("that cut the FXMSS index of BIP-363 from 64 to 32 bits: the leaf index of a leaf")
     w("deeper than 32 now takes 4 bytes. The cases of version 2 that this changes are")
     w("listed in `CHANGELOG.md`, and `tools/version_diff.py` checks that nothing else")
-    w("changed. Version 3.3 adds cases and changes none of version 3, which")
-    w("`tools/version_diff.py --appended` checks too.")
+    w("changed. Versions 3.3 and 3.4 add cases and change none of the version before,")
+    w("which `tools/version_diff.py --appended` checks too.")
     w("")
     w("## Two sets")
     w("")
@@ -895,8 +915,8 @@ def render_summary(keygen_out, leaf_out, sv_out, prim_out, kg_large, sv_large, i
     w("")
     w("`sign_verify` has one group per key from `keygen_vectors.json` (or")
     w("`large/keygen_vectors.json`), named after its structure (`tg_id` `U<d>` for UXMSS")
-    w("depth d, `B<d>` for BXMSS depth d), plus one group, `synthetic`, that holds only")
-    w("public keys.")
+    w("depth d, `B<d>` for BXMSS depth d), plus two groups, `synthetic` and")
+    w("`%s`, that hold only public keys." % CHOSEN_GROUP)
     w("")
     w("In a key group, `seckeys[0]` and `pubkeys[0]` are the key pair produced by the")
     w("keygen case whose `tc_name` is `keygen-<tg_id>`, and `sf_structure` is the")
@@ -907,7 +927,7 @@ def render_summary(keygen_out, leaf_out, sv_out, prim_out, kg_large, sv_large, i
     w("| Group | List | Index | Value |")
     w("|---|---|---|---|")
     for g in sv_out["test_groups"] + sv_large["test_groups"]:
-        if g["tg_id"] == "synthetic":
+        if g["tg_id"] in ("synthetic", CHOSEN_GROUP):
             continue
         for lst in ("seckeys", "pubkeys"):
             for i in range(1, len(g.get(lst, []))):
@@ -924,8 +944,19 @@ def render_summary(keygen_out, leaf_out, sv_out, prim_out, kg_large, sv_large, i
     w("algorithm of `shrincs_verify`, which accepts any leaf index below `2**min(leaf_depth, 32)`.")
     w("They check that a verifier adds no restriction of its own.")
     w("")
+    w("In the `%s` group (version 3.4)," % CHOSEN_GROUP)
+    w("the `sf_root` or the `sl_root` of each public key was chosen by the holder of the secret")
+    w("key, who then signed for that public key. Both roots are inputs of the message digest,")
+    w("but the root recomputed from a signature of that digest does not depend on them, so")
+    w("such a signature passes every check up to the comparison of the roots. The cases test")
+    w("that this comparison leaves out neither the first nor the last byte, does not stop at a")
+    w("zero byte, does not fold the halves and uses the right root, that a failed check rejects")
+    w("instead of going on with an all-zero root, and that a root of `zeros(16)`, which BIP-363")
+    w("allows to disable a component, gets no special treatment. `ci/fault_check.py` plants the")
+    w("faults that each case catches. All the public keys share `pk_seed` with the `synthetic` ones.")
+    w("")
     pass_bases = [(g["tg_id"], c["tc_name"]) for g in sv_out["test_groups"] + sv_large["test_groups"]
-                  if g["tg_id"] != "synthetic" for c in g.get("verify_pass_tests", [])]
+                  if g["tg_id"] not in ("synthetic", CHOSEN_GROUP) for c in g.get("verify_pass_tests", [])]
     w("A key group holds `verify_pass_tests` only since version 3.3, and only if it has")
     w("some: valid signatures that a signer must not produce, made by changing a valid")
     w("signature of the group. Their `comment` has the form")
@@ -1167,7 +1198,7 @@ def render_summary(keygen_out, leaf_out, sv_out, prim_out, kg_large, sv_large, i
     w('P = "SHRINCS-indep-vectors/v1/"   (label and P as ASCII; the counter is one byte)')
     w("```")
     w("")
-    w("(Versions 2, 3 and 3.3 keep the same `P`, so every earlier input is unchanged.)")
+    w("(Versions 2, 3, 3.3 and 3.4 keep the same `P`, so every earlier input is unchanged.)")
     w("Seeds are `bytes_n(seed_label, 48)`. In `primitives`, the inputs are")
     w("`bytes_n('prim/pk_seed', 16)`, `bytes_n('prim/sk_seed', 16)` and")
     w("`bytes_n('prim/digest', 32)`, as each case's `comment` says. The version 1 verify")
@@ -1179,7 +1210,9 @@ def render_summary(keygen_out, leaf_out, sv_out, prim_out, kg_large, sv_large, i
     w("synthetic key uses seed `bytes_n('seed/synthetic', 48)` (shape byte 2, depth byte 7")
     w("in the PRF ADRS); the failing synthetic cases sign at leaf [1024, 245] with path")
     w("nodes `bytes_n('synthetic/badpath/j', 16)` (version 1), and at [2**20, 235] and")
-    w("[2**31, 224] with path nodes `bytes_n('v2/synthetic/badpath/<depth>/j', 16)`.")
+    w("[2**31, 224] with path nodes `bytes_n('v2/synthetic/badpath/<depth>/j', 16)`. The")
+    w("`%s` cases use the same seed and shape bytes; `impl/gen_vectors_v3_4.py` lists" % CHOSEN_GROUP)
+    w("their other labels, which start with `v3.4/`.")
     w("")
     w("## Comments")
     w("")

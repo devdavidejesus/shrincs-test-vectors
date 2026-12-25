@@ -18,9 +18,9 @@ line per input section and exits with status 0 only if every case matches and
 the files hold no other case; any difference makes it exit with status 1.
 
 The --subset form does the same with an older vectors.json (version 1 within
-version 2, version 3 within version 3.3), except that the files may hold more
-cases: it checks that every case of the old file is present and identical (the
-`comment` too, where the old case had one).
+version 2, version 3 within version 3.3, version 3.3 within version 3.4),
+except that the files may hold more cases: it checks that every case of the old
+file is present and identical (the `comment` too, where the old case had one).
 
 Comparison rules:
   * Byte strings are compared as lowercase hex, so the uppercase hex of the new
@@ -55,6 +55,8 @@ FILES = ["keygen_vectors.json", "leaf_select_vectors.json",
          "sign_verify_vectors.json", "primitives_vectors.json"]
 LARGE_FILES = ["keygen_vectors.json", "sign_verify_vectors.json"]
 ALL_FILES = FILES + ["large/" + n for n in LARGE_FILES]
+
+KEYLESS_GROUPS = ("synthetic", "chosen-roots")     # groups with public keys only
 
 HEX_RE = re.compile(r"(?:[0-9A-F]{2})*")
 
@@ -187,8 +189,8 @@ def rebuild_sign_verify(S):
     ctxs = [lo(x, "ctxs") for x in S["ctxs"]]
     arrays = ["valid_tests", "sign_error_tests", "verify_pass_tests", "verify_fail_tests"]
     for g in S["test_groups"]:
-        if g.get("tg_id") == "synthetic":
-            keys_exactly(g, ["tg_id", "pubkeys", "verify_pass_tests", "verify_fail_tests"], "synthetic group")
+        if g.get("tg_id") in KEYLESS_GROUPS:
+            keys_exactly(g, ["tg_id", "pubkeys", "verify_pass_tests", "verify_fail_tests"], "group %r" % g.get("tg_id"))
         else:
             # verify_pass_tests only in a key group that holds some (version 3.3)
             keys_exactly(g, ["tg_id", "sf_structure", "seckeys", "pubkeys", "valid_tests", "sign_error_tests"]
@@ -204,7 +206,7 @@ def rebuild_sign_verify(S):
         gw = "group %s" % g["tg_id"]
         pubkeys = [lo(x, gw + " pubkeys") for x in g["pubkeys"]]
         seckeys = [lo(x, gw + " seckeys") for x in g.get("seckeys", [])]
-        if g["tg_id"] != "synthetic":
+        if g["tg_id"] not in KEYLESS_GROUPS:
             lo(g["sf_structure"], gw)
             need(g["sf_structure"].lower() == seckeys[0][128:132], gw + ": sf_structure differs from seckeys[0]")
         for c in g.get("valid_tests", []):

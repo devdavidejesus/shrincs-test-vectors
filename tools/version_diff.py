@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Check that version 3 changes the cases of version 2 only where BIP-363 changed them,
-and that version 3.3 only appends cases to version 3.
+and that versions 3.3 and 3.4 only append cases to the version before them.
 
 Usage:  python3 -I tools/version_diff.py OLD_VECTORS_JSON NEW_VECTORS_JSON
         python3 -I tools/version_diff.py --appended OLD_VECTORS_JSON NEW_VECTORS_JSON
@@ -26,13 +26,14 @@ BXMSS_MAX_DEPTH from 64 to 32 (SHRINCS/shrincs-bip#167). The checks:
     longer be written); every added case is listed or belongs to version 3;
   * the version 2 cases keep their order.
 
-In the second form, OLD is impl/vectors.json of version 3, NEW the one of
-version 3.3. Every section of OLD must be the beginning of the same section of
-NEW, byte for byte once parsed (every case unchanged and in its place: the
-cases are compared as json.dumps writes them, so a JSON type or the order of
-the keys of a case counts too), the cases after it must be exactly ADDED_V3_3,
-and meta must be unchanged except its version (the integer 3, then the string
-"3.3").
+In the second form, OLD and NEW are impl/vectors.json of versions 3 and 3.3, or of
+versions 3.3 (git show 2430ef3:impl/vectors.json) and 3.4. Every section of OLD must
+be the beginning of the same section of NEW, byte for byte once parsed (every case
+unchanged and in its place: the cases are compared as json.dumps writes them, so a
+JSON type or the order of the keys of a case counts too), the cases after it must be
+exactly those listed in APPENDED by id, and meta must be unchanged except its version (the
+integer 3, then the strings "3.3" and "3.4") and the isolating cases that the added
+cases bring, also listed there, each at the end of its list.
 
 Exit status 0 if every check passes, 1 otherwise, 2 on a usage error.
 """
@@ -49,7 +50,8 @@ ADDED_SIGN_V3 = ["sign-U255-ctr30", "sign-U255-ctr31", "sign-U255-ctr32",
                  "sign-U33-ctr32", "sign-U33-ctr33", "sign-U33-ctr34"]
 REMOVED_VERIFY = {"verify-bad-synthetic-index-range-d63"}
 ADDED_VERIFY_V2 = ["verify-bad-synthetic-index-range-d31"]
-# the cases that version 3.3 appends to each section of version 3, in order
+# (version of OLD, of NEW): the cases appended to each section, in order, and the ones of them
+# listed in meta.v2_isolation.isolating_cases, by stage
 ADDED_V3_3 = {
     "keygen": [], "leaf_select": [], "primitives": [],
     "sign": ["sign-U255-ctr16", "sign-U255-ctr23", "sign-U255-ctr24", "sign-U3-ctr1-optrand",
@@ -58,6 +60,24 @@ ADDED_V3_3 = {
                "verify-ok-B5-ctr4294967313", "verify-ok-U3-ctr18446744073709551615",
                "verify-ok-v3.3-B3-ctr5-next-counter"],
 }
+ADDED_V3_4 = {
+    "keygen": [], "leaf_select": [], "primitives": [], "sign": [],
+    "verify": ["verify-ok-v3.4-sf-root-zeros-stateless", "verify-ok-v3.4-sl-root-zeros-stateful",
+               "verify-bad-v3.4-sf-root-first-bit", "verify-bad-v3.4-sl-root-first-bit",
+               "verify-bad-v3.4-sf-root-last-bit", "verify-bad-v3.4-sl-root-last-bit",
+               "verify-bad-v3.4-sf-root-zero-byte", "verify-bad-v3.4-sl-root-zero-byte",
+               "verify-bad-v3.4-sf-root-xor-halves", "verify-bad-v3.4-sl-root-xor-halves",
+               "verify-bad-v3.4-sf-root-in-sl-root", "verify-bad-v3.4-sl-root-in-sf-root",
+               "verify-bad-v3.4-zeros-wots-c-sum", "verify-bad-v3.4-zeros-index-range",
+               "verify-bad-v3.4-zeros-length", "verify-bad-v3.4-zeros-stateless-length",
+               "verify-bad-v3.4-indicator-255-depth-0"],
+}
+ISOLATING_V3_4 = {
+    stage: ["verify-bad-v3.4-%s-%s" % (stage, x) for x in ("first-bit", "last-bit", "zero-byte", "xor-halves")]
+           + ["verify-bad-v3.4-%s-in-%s" % (stage, other)]
+    for stage, other in (("sf-root", "sl-root"), ("sl-root", "sf-root"))
+}
+APPENDED = {("3", '"3.3"'): (ADDED_V3_3, {}), ('"3.3"', '"3.4"'): (ADDED_V3_4, ISOLATING_V3_4)}
 SECTIONS = ["keygen", "leaf_select", "sign", "verify", "primitives"]
 # synthetic positives: [leaf_index, leaf_height] in version 2 -> version 3
 SYNTHETIC = {0: ((2**32, 222), (2**32 - 1, 222)), 1: ((2**64 - 1, 191), (2**32 - 1, 191)),
@@ -91,36 +111,43 @@ def canon(x):
 
 
 def appended(old, new):
-    """The second form: version 3.3 appends ADDED_V3_3 to version 3 and changes nothing else."""
+    """The second form: NEW appends the cases of APPENDED to OLD and changes nothing else."""
     problems = []
 
     def need(cond, msg):
         if not cond:
             problems.append(msg)
 
-    need(canon(old["meta"].get("version")) == "3" and canon(new["meta"].get("version")) == '"3.3"',
-         "versions are not the integer 3 and the string \"3.3\"")
-    need(canon({k: v for k, v in old["meta"].items() if k != "version"})
-         == canon({k: v for k, v in new["meta"].items() if k != "version"}),
-         "meta: changed beyond its version")
+    pair = (canon(old["meta"].get("version")), canon(new["meta"].get("version")))
+    need(pair in APPENDED, "versions %s and %s are not one of the pairs %s"
+         % (pair + (", ".join("%s and %s" % p for p in APPENDED),)))
+    # an unknown pair is reported; the rest is compared with the pair of the version of NEW
+    known = pair if pair in APPENDED else next((p for p in APPENDED if p[1] == pair[1]), next(iter(APPENDED)))
+    listed, isolating = APPENDED[known]
+    names = tuple(v.strip('"') for v in known)
+    expected = json.loads(json.dumps({k: v for k, v in old["meta"].items() if k != "version"}))
+    for stage, ids in isolating.items():
+        expected["v2_isolation"]["isolating_cases"][stage] += ids
+    need(canon(expected) == canon({k: v for k, v in new["meta"].items() if k != "version"}),
+         "meta: changed beyond its version and the isolating cases listed")
     need(sorted(old) == sorted(new) == sorted(SECTIONS + ["meta"]), "sections: %r, %r" % (sorted(old), sorted(new)))
     for sec in SECTIONS:
         o, n = old.get(sec, []), new.get(sec, [])
-        need(canon(n[:len(o)]) == canon(o), "%s: a version 3 case changed or moved" % sec)
+        need(canon(n[:len(o)]) == canon(o), "%s: a version %s case changed or moved" % (sec, names[0]))
         added = [c.get("id", c.get("fn")) for c in n[len(o):]]
-        need(added == ADDED_V3_3[sec], "%s: additions %r, expected %r" % (sec, added, ADDED_V3_3[sec]))
-        print("  %-11s %3d version 3 cases unchanged and in place, %d added" % (sec, min(len(o), len(n)), len(n) - len(o)))
+        need(added == listed[sec], "%s: additions %r, expected %r" % (sec, added, listed[sec]))
+        print("  %-11s %3d version %s cases unchanged and in place, %d added"
+              % (sec, min(len(o), len(n)), names[0], len(n) - len(o)))
     for p in problems:
         print("PROBLEM:", p)
-    print("version diff 3 -> 3.3: %s" % ("only appended, as specified" if not problems
-                                          else "%d problem(s)" % len(problems)))
+    print("version diff %s -> %s: %s" % (names + ("only appended, as specified" if not problems
+                                                  else "%d problem(s)" % len(problems),)))
     return 0 if not problems else 1
 
 
 def main(argv):
     if len(argv) == 4 and argv[1] == "--appended":
         old, new = (json.load(open(p)) for p in argv[2:])
-        print("version 3 -> 3.3")
         return appended(old, new)
     if len(argv) != 3 or argv[1].startswith("-"):
         print(__doc__.strip().split("\n\n")[1], file=sys.stderr)

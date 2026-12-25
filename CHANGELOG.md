@@ -2,6 +2,35 @@
 
 Each version keeps every case of the previous one unchanged, unless the specification changes them.
 
+## Version 3.4 (2026-12-25)
+
+773 cases (736 checks in the main set, 37 in the large set, which is unchanged). Version 3.4 adds 17 verification cases to the main set and changes no case of version 3.3, which `tools/version_diff.py --appended` checks. Each case catches a fault of a verifier that no other case of this repository catches, and no signature of the `negative-test-vectors` branch at `b53ebe2` ([SHRINCS/shrincs-bip#144](https://github.com/SHRINCS/shrincs-bip/pull/144)) either. The new cases follow BIP-363 at [bitcoin/bips#2407](https://github.com/bitcoin/bips/pull/2407) `19e3902`.
+
+The faults come from the list that Bortlesboat posted on SHRINCS/shrincs-bip#144 on 2026-12-22, read from the text of the comment: thanks to him for it. Variants were added here: on the other root, on 15 bytes and on the last bytes of the root. The cases were built here.
+
+| Kind of case | Version 3.3 | Version 3.4 |
+|---|---|---|
+| Verification failures | 412 | 427 |
+| Verification successes outside signing cases | 7 | 9 |
+
+The other kinds are unchanged.
+
+Added (`impl/gen_vectors_v3_4.py`), all in the new group `chosen-roots`, which holds only public keys:
+
+* `verify-ok-v3.4-sf-root-zeros-stateless` and `verify-ok-v3.4-sl-root-zeros-stateful`: a valid signature on a public key whose other component is disabled by a root of `zeros(16)`, as BIP-363 allows. A verifier that refuses such a key rejects them.
+* `verify-bad-v3.4-sf-root-first-bit`, `-sf-root-last-bit`, `-sf-root-zero-byte`, `-sf-root-xor-halves` and the same three for `sl-root`: the root of the public key differs from the recomputed one only in its first bit or only in its last bit, or agrees with it in a zero first byte or in the XOR of its halves. They catch a verifier that leaves the first or the last byte out of the comparison (one that compares only the first 8, or 15, for example), compares C strings, or folds the root before comparing.
+* `verify-bad-v3.4-sf-root-in-sl-root` and `verify-bad-v3.4-sl-root-in-sf-root`: the recomputed root is the other root of the public key.
+* `verify-bad-v3.4-zeros-wots-c-sum`, `-zeros-index-range`, `-zeros-length` and `-zeros-stateless-length`: signatures of a component disabled by `zeros(16)` that fail at the check named. A verifier whose failed check returns an all-zero root instead of rejecting accepts them, and anyone can make one.
+* `verify-bad-v3.4-indicator-255-depth-0`: a stateful signature body of depth 0 behind the indicator 255, on a key whose `sf_root` is the WOTS+C public key of that leaf. It catches a verifier that takes it as a stateful signature and does not enforce the minimum length of one.
+
+The final comparison can be tested this closely because the recomputed root depends only on the one-time keys and the authentication path: the holder of the secret key chooses the root of the public key, signs for that key, and every check but the last passes. The changelog of version 3.3 said that such a case would take about `2**64` attempts; that was wrong and is corrected there.
+
+Tools:
+
+* `ci/fault_check.py` (new), run by `ci/check.sh self`: a verifier that can run with one of 29 faults. Each of the 21 faults above must change the result of its own case only, and each of 8 others (leaf index, counter, key and context lengths) must be caught by an earlier case. With `--upstream` it checks that the 290 signatures of the branch at `b53ebe2` catch none of them, and that they do catch a verifier that compares no root.
+* `tools/version_diff.py --appended` and `ci/version_diff_test.py` take versions 3 and 3.3 or versions 3.3 and 3.4; `ci/check.sh self` runs both pairs.
+* `convert.py` and `roundtrip.py`: the group `chosen-roots`. It comes last in `vectors/sign_verify_vectors.json`, so every earlier case keeps its `tc_id`. In `impl/vectors.json`, `meta.version` is the string `"3.4"`.
+
 ## Version 3.3 (2026-12-19)
 
 756 cases (719 checks in the main set, 37 in the large set, which is unchanged). Version 3.3 adds 13 cases to the main set: 6 signing cases, the 6 verification cases of their signatures, and 1 more verification case. It changes no case of version 3: `tools/version_diff.py --appended` checks that every section of version 3 is unchanged and in its place and that exactly these cases come after it. Each of the 6 signing cases and the extra verification case catches a fault of an implementation that no case of version 3 catches, and no upstream vector either (except the verify-only vector of [SHRINCS/shrincs-bip#170](https://github.com/SHRINCS/shrincs-bip/pull/170) for the last one). Each fault was written into a copy of `impl/shrincs_indep.py`: the copy passes every case of version 3 and fails the new case. The new cases follow BIP-363 at [bitcoin/bips#2407](https://github.com/bitcoin/bips/pull/2407) `19e3902` (with `bip-0363/impl/shrincs.py` the same file as `impl/shrincs.py` of SHRINCS main at `72c56c1`).
@@ -27,6 +56,8 @@ Added (`impl/gen_vectors_v3_3.py`):
 * `verify-ok-v3.3-B3-ctr5-next-counter`, the first `verify_pass_tests` case of a key group: the signature of `sign-B3-ctr5` with the next WOTS+C counter that reaches the constant sum, 150 instead of 42, and the chains signed for it. The verifier accepts every counter that reaches the constant sum; a verifier that requires the smallest one, which a signer must use, rejects it. It combines the version 2 failure cases `counter-next-valid` and `chains-for-next-counter` of the same base.
 
 Not added: a second signature with the WOTS+C counter 0, since `sign-U2-ctr2` (and `verify-ok-synthetic-2`) already has it and catches a grinding loop that starts at 1 and a verifier that rejects the counter 0; and a case for a verifier that compares only 8 of the 16 bytes of the recomputed root (a `memcmp` with the size of a pointer, or a comparison as `uint64`): `sf_root` and `sl_root` are inputs of the hashes, so any change of the public key changes the whole recomputed root, and a signature whose recomputed root matches in those 8 bytes but not in all 16 takes about `2**64` attempts to find.
+
+Correction (2026-12-25): the reason given for the last one is wrong, and version 3.4 adds such cases. The roots of the public key are inputs of the message digest, but the root that the verifier recomputes from a correctly signed digest does not depend on them; the holder of the secret key can choose the root of the public key and needs one signature, not `2**64` attempts.
 
 Tools:
 

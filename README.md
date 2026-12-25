@@ -6,12 +6,12 @@
 [![Python 3.11 to 3.15](https://img.shields.io/badge/python-3.11%E2%80%933.15-blue.svg)](.github/workflows/vectors.yml)
 [![Dependencies: none](https://img.shields.io/badge/dependencies-none-brightgreen.svg)](#reproducibility)
 
-Supplementary test vectors for SHRINCS, BIP-363, for implementers and reviewers of the proposal: 756 deterministic cases, generated from the proposal text by a Python implementation written separately from the reference implementation.
+Supplementary test vectors for SHRINCS, BIP-363, for implementers and reviewers of the proposal: 773 deterministic cases, generated from the proposal text by a Python implementation written separately from the reference implementation.
 They are checked every day against the reference implementation and, for the verification cases, against the C++ verifier of [Hashcover](https://github.com/bitcoin-hashcover/bitcoin), the C implementation [shrincs-c](https://github.com/21Fruits/shrincs-c) and the Go package [shrincs-go](https://github.com/phoebeorf/shrincs-go) (see [Implementations checked](#implementations-checked)).
 These three also run the upstream vectors of the SHRINCS authors, regenerated here byte for byte; with the implementation of this repository, each upstream invalid signature is also checked to fail for the reason its label gives (see [Upstream negative vectors](#upstream-negative-vectors)).
 
 Specification: BIP-363, [bitcoin/bips#2407](https://github.com/bitcoin/bips/pull/2407), version 0.2.0, with the 32-bit FXMSS index of 2026-12-15, at commit `19e3902` (2026-12-18).
-The vectors of version 3 were made on `0e04c85`; the ten commits since then do not change the result of key generation, signing or verification (see `CHANGELOG.md`). The cases added in version 3.3 were checked against the text at `19e3902`.
+The vectors of version 3 were made on `0e04c85`; the ten commits since then do not change the result of key generation, signing or verification (see `CHANGELOG.md`). The cases added in versions 3.3 and 3.4 were checked against the text at `19e3902`.
 
 The vectors are meant to support specification review, implementation testing and debugging, alongside the authors' own tests (see [Scope](#scope)).
 
@@ -87,9 +87,9 @@ An upstream label names only the change.
 |---|---|---|---|
 | Reference implementation | [SHRINCS/shrincs-bip](https://github.com/SHRINCS/shrincs-bip), `main`, `impl/shrincs.py` | Main set; large set, verification only; the committed CSV fingerprints | `vectors.yml`, daily |
 | Reference implementation in the BIP | [bitcoin/bips#2407](https://github.com/bitcoin/bips/pull/2407), `bip-0363/impl/shrincs.py` | Main set; large set, verification only | `vectors.yml`, daily |
-| C++ verifier of Hashcover | [bitcoin-hashcover/bitcoin](https://github.com/bitcoin-hashcover/bitcoin), branch `p2mr-checkshrincs`, `src/crypto/shrincs.cpp` | Every verification case (536) and the upstream cases (291), built with and without sanitizers, with the checks of its own tests on each valid case | `conformance.yml`, daily |
-| C implementation shrincs-c | [21Fruits/shrincs-c](https://github.com/21Fruits/shrincs-c), branch `main`, `src/shrincs.c` | Every verification case with a 48-byte key (510 of 536; 276 of the 291 upstream cases), built with and without sanitizers, with the checks of the C++ driver that its interface allows on each valid case | `conformance.yml`, daily |
-| Go package shrincs-go | [phoebeorf/shrincs-go](https://github.com/phoebeorf/shrincs-go), branch `main`, `verify.go` and the files it calls | Every verification case (536) and the upstream cases (291), with the checks of the C++ driver that its interface allows on each valid case | `conformance.yml`, daily |
+| C++ verifier of Hashcover | [bitcoin-hashcover/bitcoin](https://github.com/bitcoin-hashcover/bitcoin), branch `p2mr-checkshrincs`, `src/crypto/shrincs.cpp` | Every verification case (553) and the upstream cases (291), built with and without sanitizers, with the checks of its own tests on each valid case | `conformance.yml`, daily |
+| C implementation shrincs-c | [21Fruits/shrincs-c](https://github.com/21Fruits/shrincs-c), branch `main`, `src/shrincs.c` | Every verification case with a 48-byte key (527 of 553; 276 of the 291 upstream cases), built with and without sanitizers, with the checks of the C++ driver that its interface allows on each valid case | `conformance.yml`, daily |
+| Go package shrincs-go | [phoebeorf/shrincs-go](https://github.com/phoebeorf/shrincs-go), branch `main`, `verify.go` and the files it calls | Every verification case (553) and the upstream cases (291), with the checks of the C++ driver that its interface allows on each valid case | `conformance.yml`, daily |
 | The implementation of this repository | `impl/shrincs_indep.py` | Every check; the full regeneration of the vectors every week | `vectors.yml` |
 
 The workflows also run on every push to `main` and on every pull request.
@@ -173,7 +173,7 @@ Where it runs:
 
 ### The two sets
 
-The main set, `vectors/`, holds 719 checks and runs in a few minutes with a straightforward implementation.
+The main set, `vectors/`, holds 736 checks and runs in a few minutes with a straightforward implementation.
 The large set, `vectors/large/`, holds 37 checks on real BXMSS trees of depth 16 and 20.
 Their key generation and stateful signing must compute the whole tree (`2**16` and `2**20` WOTS+C keys).
 
@@ -186,8 +186,8 @@ Their key generation and stateful signing must compute the whole tree (`2**16` a
 | Stateless signatures | 35 on 14 key structures; 28 of them use 12 structures and cover the 12 combinations of message length 0/1/32/1000 and context length 0/1/255, each with `opt_rand` null and with fixed random bytes, plus 4 with `opt_rand` equal to `pk_seed` (5 such cases in all) |
 | Stateless fallback (counter past the last leaf) | 10 (2 of them at the counters `2**32 + 17` and `2**64 - 1`, one with `opt_rand`) |
 | Signing errors | 13 |
-| Verification failures | 412 |
-| Verification successes outside signing cases | 7 (6 on custom tree shapes; 1 with a WOTS+C counter that is not the smallest) |
+| Verification failures | 427 |
+| Verification successes outside signing cases | 9 (6 on custom tree shapes; 1 with a WOTS+C counter that is not the smallest; 2 on a public key with one root set to `zeros(16)`) |
 | Primitives | 10 |
 
 Each valid signing case is also verified, so `vectors/test_vectors_summary.md` counts it as two checks.
@@ -237,6 +237,28 @@ Here, upstream means the CSV vectors of the SHRINCS repository on 2026-12-19: ma
 
 A WOTS+C counter of 0 was already in version 3, in `sign-U2-ctr2` and `verify-ok-synthetic-2`; the upstream vectors have none.
 
+### Cases added in version 3.4
+
+Seventeen verification cases, in a group of their own, `chosen-roots`, which comes last in `vectors/sign_verify_vectors.json`, so no earlier case changes its `tc_id`.
+Each of them catches a fault of a verifier that no other case catches, here or among the 290 signatures of the `negative-test-vectors` branch at `b53ebe2` (15 valid, 275 invalid); `ci/fault_check.py` plants each fault and checks this.
+
+The root that a verifier recomputes from a correctly signed digest depends only on the one-time keys and the authentication path, not on the roots written in the public key.
+The holder of the secret key can therefore write another root in the public key and sign for that key: every check passes except the final comparison.
+Setting a root to a constant such as `zeros(16)` is also one of the ways in which BIP-363 allows a component to be disabled.
+
+| Cases (`verify-ok-v3.4-` or `verify-bad-v3.4-` and this name) | Result | Faulty verifier that they catch |
+|---|---|---|
+| `sf-root-zeros-stateless`, `sl-root-zeros-stateful` | valid | Refuses a public key with one component disabled by `zeros(16)`, for a signature of the other component |
+| `sf-root-first-bit`, `sl-root-first-bit` | invalid | Leaves the first byte of the root out of the comparison, for example by comparing only the last 8 or 15 bytes |
+| `sf-root-last-bit`, `sl-root-last-bit` | invalid | Leaves the last byte of the root out of the comparison, for example by comparing only the first 8 or 15 bytes |
+| `sf-root-zero-byte`, `sl-root-zero-byte` | invalid | Compares the roots as C strings, which end at the first zero byte |
+| `sf-root-xor-halves`, `sl-root-xor-halves` | invalid | Compares the XOR of the two halves of each root |
+| `sf-root-in-sl-root`, `sl-root-in-sf-root` | invalid | Accepts a signature that matches either root of the public key |
+| `zeros-wots-c-sum`, `zeros-index-range`, `zeros-length`, `zeros-stateless-length` | invalid | Turns that failed check into an all-zero root and compares it with the public key, so that anyone can sign for a disabled component |
+| `indicator-255-depth-0` | invalid | Reads the indicator 255 with a length other than 5777 as a stateful leaf at height 255, without the minimum length of a stateful signature |
+
+The faults come from the list that Bortlesboat [posted on SHRINCS/shrincs-bip#144](https://github.com/SHRINCS/shrincs-bip/pull/144) on 2026-12-22, read from the text of the comment, with variants added here: on the other root, on 15 bytes and on the last bytes of the root.
+
 ### Files
 
 | Path | What it is |
@@ -249,9 +271,9 @@ A WOTS+C counter of 0 was already in version 3, in `sign-U2-ctr2` and `verify-ok
 | `ximpl/go/main.go` | Driver for a Go verifier with the interface of the shrincs-go package (`shrincs.Verify`) |
 | `impl/shrincs_indep.py` | The Python implementation used to generate the vectors (since version 3 with the 32-bit FXMSS index of BIP-363) |
 | `impl/shrincs_diag.py` | Diagnostic mode of that implementation: the first check that rejects an input and the intermediate values of the verification, without changing the implementation |
-| `impl/gen_vectors.py`, `impl/gen_vectors_v2.py`, `impl/gen_vectors_v3.py`, `impl/gen_vectors_v3_3.py` | Generate `impl/vectors.json` (all 756 cases in one file); the version 1 cases come first, then those added in versions 2, 3 and 3.3 |
+| `impl/gen_vectors.py`, `impl/gen_vectors_v2.py`, `impl/gen_vectors_v3.py`, `impl/gen_vectors_v3_3.py`, `impl/gen_vectors_v3_4.py` | Generate `impl/vectors.json` (all 773 cases in one file); the version 1 cases come first, then those added in versions 2, 3, 3.3 and 3.4 |
 | `convert.py` | Converts `impl/vectors.json` into the files in `vectors/` |
-| `roundtrip.py` | Checks that `vectors/` holds exactly the cases of `impl/vectors.json`, or (`--subset`) every case of an older `vectors.json` (this held for version 1 within version 2, and holds for version 3 within version 3.3; version 3 changes some cases of version 2, see `tools/version_diff.py`) |
+| `roundtrip.py` | Checks that `vectors/` holds exactly the cases of `impl/vectors.json`, or (`--subset`) every case of an older `vectors.json` (this held for version 1 within version 2, and holds for versions 3 and 3.3 within version 3.4; version 3 changes some cases of version 2, see `tools/version_diff.py`) |
 | `ci/check.sh`, `.github/workflows/` | The checks of the workflows, which can also be run locally (`bash ci/check.sh` lists them) |
 | `ci/rules.py` | Names the FXMSS index rule (BIP-363 or the earlier 64-bit one) that a verifier follows, from the output of its driver |
 | `ci/upstream_fp.py` | Checks that a SHRINCS checkout is in one of the known states of main (before or after SHRINCS/shrincs-bip#144, each with or without SHRINCS/shrincs-bip#170) and that every fingerprint of that state is regenerated here |
@@ -260,8 +282,9 @@ A WOTS+C counter of 0 was already in version 3, in `sign-U2-ctr2` and `verify-ok
 | `ci/shrincs_diag_test.py` | Checks `impl/shrincs_diag.py` beyond its own test: the events of every valid signature, random changes of the verification cases with a fixed seed (the result of `shrincs_verify`, the stage of `gen_vectors_v2.reject_stage`, the module left as it was), and that its test fails on a wrong diagnosis |
 | `ci/upstream_fp_test.py` | Builds the `vectors/` directory of a SHRINCS checkout in each known state of main and in others, also at random with a fixed seed, and checks that `ci/upstream_fp.py` accepts exactly the known states |
 | `ci/rules_test.py` | Writes the output of a driver that follows each FXMSS index rule, and changes of it, and checks that `ci/rules.py` names the rule for the former only |
-| `ci/version_diff_test.py` | Changes single cases of version 3.3, their order and `meta`, and checks that `tools/version_diff.py --appended` flags each change |
-| `tools/version_diff.py` | Checks that version 3 changes the cases of version 2 only where BIP-363 changed them, and (`--appended`) that version 3.3 only appends cases to version 3 |
+| `ci/fault_check.py` | Plants faults in a verifier, one at a time, and checks that each is caught by the vectors, those of version 3.4 by their own case alone, and (`--upstream`) that the vectors of the `negative-test-vectors` branch catch none of them |
+| `ci/version_diff_test.py` | Changes single cases of versions 3.3 and 3.4, their order and `meta`, and checks that `tools/version_diff.py --appended` flags each change |
+| `tools/version_diff.py` | Checks that version 3 changes the cases of version 2 only where BIP-363 changed them, and (`--appended`) that versions 3.3 and 3.4 only append cases to the version before them |
 | `tools/reproduce_upstream_fp.py` | Regenerates byte for byte the CSV vectors committed as fingerprints in the SHRINCS repository (main, the `negative-test-vectors` branch at `b53ebe2` and at `1b72f16`, SHRINCS/shrincs-bip#170, and the earlier ones of the 64-bit rule) and compares their SHA-256 |
 | `tools/mutate.py` | Mutation testing: generates single-fault variants of an implementation and runs `tests.py` on each |
 | `tools/isolation_check.py` | Checks that each isolating failure case is accepted once its check alone is removed from the implementation |
@@ -277,7 +300,7 @@ A WOTS+C counter of 0 was already in version 3, in `sign-U2-ctr2` and `verify-ok
   * the depth-16 large cases (`--keys B16`): 18/18 checks, 10/10 extra checks.
 
   The large set is unchanged since version 2, when the reference also passed the depth-20 large cases (`--keys B20`, 19/19 checks, 10/10 extra checks).
-  These figures are those of version 3. The 13 checks that version 3.3 adds to the main set are run on the reference by the daily jobs of `vectors.yml`.
+  These figures are those of version 3. The 30 checks that versions 3.3 and 3.4 add to the main set are run on the reference by the daily jobs of `vectors.yml`.
   For version 1, the reference was also compared against the 198 cases (211 comparisons) and in 554 differential checks, with no mismatches.
 * **Upstream fingerprints.** The separate implementation regenerates, byte for byte, every CSV vector file whose fingerprint [SHRINCS/shrincs-bip](https://github.com/SHRINCS/shrincs-bip) commits.
   Run with the 64-bit constants used before BIP-363, it also regenerates the fingerprints committed under that rule.
@@ -300,7 +323,9 @@ A WOTS+C counter of 0 was already in version 3, in `sign-U2-ctr2` and `verify-ok
   * 6 leaf selections on BXMSS depth 63 and 64, which are no longer valid structures, are replaced in place by cases at depth 31 and 32;
   * 4 synthetic cases at indices of `2**32` and above move to indices below `2**32`;
   * `verify-bad-synthetic-index-range-d63` becomes `-d31`.
-* **Version 3.3 against version 3.** `tools/version_diff.py --appended` checks that every case of version 3 is unchanged and in its place, and that exactly the cases listed above are appended.
+* **Version 3.3 against version 3, and 3.4 against 3.3.** `tools/version_diff.py --appended` checks that every case of the earlier version is unchanged and in its place, and that exactly the cases listed above are appended.
+* **Planted faults.** `ci/fault_check.py` runs a verifier with one of 29 faults at a time on the 553 verification cases: each of the 21 faults of version 3.4 changes the result of its own case only, and each of the 8 others is caught by an earlier case.
+  None of the 29 is caught by the 290 signatures of the `negative-test-vectors` branch at `b53ebe2`.
 * **Other implementations.** See [Implementations checked](#implementations-checked).
 * **Mutation testing** (`MUTATIONS.md`, made on version 2). 1675 single-fault variants of the separate implementation: 1665 from syntax-tree operators, and 10 targeted ones that each remove one verification check.
   * The vectors detect 1416 of them, plus 3 that hang on a case that expects an error.
@@ -312,7 +337,7 @@ A WOTS+C counter of 0 was already in version 3, in `sign-U2-ctr2` and `verify-ok
     Version 2 detects both.
 
   The same variants were run against an emulation of the upstream vectors, made on version 2, before the upstream invalid signatures could be reproduced (see `MUTATIONS.md` for what the emulation does and does not reproduce).
-  `MUTATIONS.md` is kept as it was made on version 2: `tools/build_mutation_report.py` also reads the isolating cases from `impl/vectors.json`, so on version 3 it would change the isolation counts of `sf-root` (70 and 84 to 88 and 102) and `wots-c-sum` (7 and 9 to 9 and 11).
+  `MUTATIONS.md` is kept as it was made on version 2: `tools/build_mutation_report.py` also reads the isolating cases from `impl/vectors.json`, so on the current version it would change the isolation counts of `sf-root` (70 and 84 to 93 and 107), `sl-root` (112 and 112 to 117 and 117) and `wots-c-sum` (7 and 9 to 9 and 11).
 * **Mutation testing of the version 3.2 checks** (`ci/negative_check.py`, `impl/shrincs_diag.py`, `ci/upstream_fp.py`, `ci/rules.py`), each mutant run with the checks of `ci/check.sh self`, led to tests for the mutants that survived, in the four `ci/*_test.py` files (see `CHANGELOG.md`).
 
 These results describe the tested implementations and inputs; they should not be interpreted as a formal security audit or proof of correctness.
@@ -339,11 +364,16 @@ python3 -I impl/gen_vectors.py /tmp/vectors.json && cmp /tmp/vectors.json impl/v
 python3 -I convert.py impl/vectors.json /tmp/out && diff -r /tmp/out vectors
 python3 -I roundtrip.py impl/vectors.json
 
-# What version 3 changed in version 2, and what version 3.3 added to version 3:
+# What version 3 changed in version 2, and what versions 3.3 and 3.4 added:
 git show df802df:impl/vectors.json > /tmp/v2.json && git show bc36456:impl/vectors.json > /tmp/v3.json
+git show 2430ef3:impl/vectors.json > /tmp/v3.3.json
 python3 -I tools/version_diff.py /tmp/v2.json /tmp/v3.json
-python3 -I tools/version_diff.py --appended /tmp/v3.json impl/vectors.json
-python3 -I ci/version_diff_test.py /tmp/v3.json impl/vectors.json
+python3 -I tools/version_diff.py --appended /tmp/v3.json /tmp/v3.3.json
+python3 -I tools/version_diff.py --appended /tmp/v3.3.json impl/vectors.json
+python3 -I ci/version_diff_test.py /tmp/v3.3.json impl/vectors.json
+
+# Planted faults, each caught by the vectors:
+python3 -I ci/fault_check.py vectors/sign_verify_vectors.json vectors/large/sign_verify_vectors.json
 
 # Isolation of the rejection checks, and the upstream fingerprints:
 python3 -I tools/isolation_check.py impl/shrincs_indep.py impl/vectors.json
@@ -388,16 +418,16 @@ SHA-256 of the vector files:
 |---|---|
 | `vectors/keygen_vectors.json` | `f72b91507579f234c6a6affa3c5d707b8ad2e3e39ef9ef572b3d4e91c8f4dc30` |
 | `vectors/leaf_select_vectors.json` | `1482f02ad7dd879515243572d64002ef228c8d7ac5d74f3e966aaf8041953756` |
-| `vectors/sign_verify_vectors.json` | `f2e8da3b986ae210bd7c5abedb4da56c79f6d75611d476dfebaed6ab13e6965c` |
+| `vectors/sign_verify_vectors.json` | `dd2aa26e7becdaf438b79ee21d45d5fafcb58e2553628ea268dd8d89996b3d7f` |
 | `vectors/primitives_vectors.json` | `3a530d31ac32d1eaab8ce3b8f4d325faec50f08179032f8c24f055346d571fa5` |
-| `vectors/test_vectors_summary.md` | `b4c235854e5678bbccce43944210e47efd056b870b8e92dc0819cd736bb94047` |
+| `vectors/test_vectors_summary.md` | `2c5c24a29189efb551a911689a950efcddb769c27e0a43f4a551ad2a2d4cb316` |
 | `vectors/large/keygen_vectors.json` | `db46ca87e42b3e51a48d8fc85bf6412f237c86c564b95795ad46d59f338dec42` |
 | `vectors/large/sign_verify_vectors.json` | `1404d77581de4e5d6217df0601a35ca052e6b65d4fa662bdf88f3c7afff2eaaf` |
-| `impl/vectors.json` | `33e2a21d8fc6db35e17bffe00063d1c9c50c8434c4aa507e22c5e30bbd2ae477` |
+| `impl/vectors.json` | `cd8f9e49fedf1a3df47e3d071497a6b4c07cd5e61c1e4ffce11e4df610f6de9d` |
 
 ## Versions
 
-The current vectors are version 3.3: the cases of version 3, unchanged, and 13 cases added to the main set: 6 signing cases, the 6 verification cases of their signatures, and 1 more verification case (see [Cases added in version 3.3](#cases-added-in-version-33)); versions 3.1 and 3.2 changed only the tools, the workflows and the documentation.
+The current vectors are version 3.4: the cases of version 3, unchanged, the 13 cases added in version 3.3 (see [Cases added in version 3.3](#cases-added-in-version-33)) and 17 verification cases (see [Cases added in version 3.4](#cases-added-in-version-34)), all in the main set; versions 3.1 and 3.2 changed only the tools, the workflows and the documentation.
 The versions are listed in `CHANGELOG.md`.
 A new version keeps every case of the previous one unchanged unless the specification changes them.
 To depend on one version, pin its commit rather than `main`.
@@ -427,7 +457,7 @@ To depend on one version, pin its commit rather than `main`.
 * The large set was left out of the mutation testing; it exercises the same code as the depth-12 key with larger loops.
 * The `ctx-missing`, `ctx-extra` and `ctx256-aliased` failure cases on the stateful path sign a second message with the same leaf, which a real signer must never do.
   `verify-ok-v3.3-B3-ctr5-next-counter` signs the message of `sign-B3-ctr5` with the same leaf and a second counter, which reveals other chain values of that WOTS+C key.
-  The keys are test keys whose secret keys are published in the vectors.
+  The keys are test keys whose secret keys are published in the vectors, or, for the `synthetic` and `chosen-roots` groups, derived from published labels.
 * BIP-363 lets a signer restrict the counter range it supports (On Managing State); its caller then passes `None` once that range is exhausted.
   A signer whose interface cannot take the counters `2**32 + 17` and `2**64 - 1` cannot run `sign-B5-ctr4294967313` and `sign-U3-ctr18446744073709551615`; it must not reduce them to a smaller counter either.
 * The full generation, including the large keys, ran with Python 3.13 and, for version 3, also with Python 3.15 on macOS arm64.
